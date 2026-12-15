@@ -2,15 +2,21 @@
 
 namespace ControleOnline\Command;
 
+use ControleOnline\Service\DatabaseSwitchService;
+use ControleOnline\Service\LoggerService;
 use ControleOnline\Service\ProductEstimatedCostService;
+use ControleOnline\Service\SkyNetService;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Lock\LockFactory;
 
 /**
  * Estimated purchases (cost = % of the sale) until the real costs arrive (ControleOnline/api-platform-products#32).
+ *
+ * Always with --domain=<tenant domain>.
  *
  *   products:estimated-costs --company=1 --pct=50 --app=MercadoLivre   generate / rebuild
  *   products:estimated-costs --company=1 --export=/tmp/custos.csv      template sku;custo;... to fill in
@@ -18,11 +24,35 @@ use Symfony\Component\Console\Output\OutputInterface;
  *   products:estimated-costs --company=1 --purge                       remove every estimated purchase
  */
 #[AsCommand(name: 'products:estimated-costs', description: 'Compras estimadas (custo = % da venda) e troca pelos preços reais via CSV sku;custo.')]
-class ProductEstimatedCostsCommand extends Command
+class ProductEstimatedCostsCommand extends DefaultCommand
 {
-    public function __construct(private readonly ProductEstimatedCostService $service)
+    public function __construct(
+        LockFactory $lockFactory,
+        DatabaseSwitchService $databaseSwitchService,
+        LoggerService $loggerService,
+        SkyNetService $skyNetService,
+        private readonly ProductEstimatedCostService $service,
+    ) {
+        $this->lockFactory = $lockFactory;
+        $this->databaseSwitchService = $databaseSwitchService;
+        $this->loggerService = $loggerService;
+        $this->skyNetService = $skyNetService;
+        parent::__construct('products:estimated-costs');
+    }
+
+    protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        parent::__construct();
+        if (trim((string) $input->getOption('domain')) === '') {
+            $output->writeln('<error>Informe --domain=<domínio do tenant>.</error>');
+            return Command::INVALID;
+        }
+
+        return parent::execute($input, $output);
+    }
+
+    protected function runCommand(): int
+    {
+        return $this->handle($this->input, $this->output);
     }
 
     protected function configure(): void
@@ -37,7 +67,7 @@ class ProductEstimatedCostsCommand extends Command
             ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Só mostra o que faria');
     }
 
-    protected function execute(InputInterface $input, OutputInterface $output): int
+    private function handle(InputInterface $input, OutputInterface $output): int
     {
         $company = (int) $input->getOption('company');
         if ($company <= 0) {
