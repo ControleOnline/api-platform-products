@@ -364,6 +364,38 @@ class Product
     }
 
     /**
+     * Current unit cost: cost price of the preferred supplier (lowest priority, then cheapest)
+     * (api-platform-products#27). Null when no supplier has a cost.
+     */
+    #[Groups(['product:read'])]
+    public function getCurrentCost(): ?float
+    {
+        $best = null;
+        foreach ($this->productPeople ?? [] as $productPeople) {
+            if (!$productPeople instanceof ProductPeople) {
+                continue;
+            }
+            $cost = (float) ($productPeople->getCostPrice() ?? 0);
+            if ($cost <= 0) {
+                continue;
+            }
+            $rank = [(int) $productPeople->getPriority(), $cost];
+            if ($best === null || $rank < $best) {
+                $best = $rank;
+            }
+        }
+
+        return $best === null ? null : (float) $best[1];
+    }
+
+    /** Profit margin on the sale price: (price − cost) / price × 100. */
+    #[Groups(['product:read'])]
+    public function getProfitMarginPct(): ?float
+    {
+        return \ControleOnline\Service\AutoManage\AutoManageCalculator::marginPct((float) $this->price, $this->getCurrentCost());
+    }
+
+    /**
      * Minimal production-ordering projection used by the Tracking display.
      *
      * Category names are intentionally omitted: Tracking uses this only as an
