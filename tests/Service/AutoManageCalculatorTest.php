@@ -1,0 +1,115 @@
+<?php
+
+namespace ControleOnline\Tests\Service;
+
+use ControleOnline\Service\AutoManage\AutoManageCalculator as Calc;
+use ControleOnline\Service\AutoManage\AutoManageSettings;
+use PHPUnit\Framework\TestCase;
+
+/** api-platform-products#27 */
+class AutoManageCalculatorTest extends TestCase
+{
+    public function testDailyDemandUsesTheWholeWindow(): void
+    {
+        self::assertSame(0.5, Calc::dailyDemand(30, 60));
+        self::assertSame(0.0, Calc::dailyDemand(0, 60));
+        self::assertSame(0.0, Calc::dailyDemand(10, 0));
+    }
+
+    public function testStockRangeCoversLeadTimeSafetyAndCycle(): void
+    {
+        // 0.5/day, lead 7 + safety 7 = 7 units; cycle 30 = 15 more.
+        self::assertSame(['minimum' => 7, 'maximum' => 22], Calc::stockRange(0.5, 7, 7, 30));
+        self::assertSame(['minimum' => 0, 'maximum' => 0], Calc::stockRange(0, 7, 7, 30));
+        // Rounds up partial units.
+        self::assertSame(['minimum' => 1, 'maximum' => 3], Calc::stockRange(0.05, 7, 7, 30));
+    }
+
+    public function testFullCommitmentIsCappedShareOfTheChannelSuggestion(): void
+    {
+        self::assertSame(4, Calc::fullCommitment(10, 40, null));
+        self::assertSame(3, Calc::fullCommitment(10, 40, 3));
+        self::assertSame(0, Calc::fullCommitment(null, 40, 5));
+        self::assertSame(0, Calc::fullCommitment(10, 0, 5));
+        self::assertSame(10, Calc::fullCommitment(10, 150, null));
+    }
+
+    public function testPositionCountsOpenPurchasesOnce(): void
+    {
+        self::assertSame(12.0, Calc::stockPosition(10, 2, 3, 3, 1));
+        self::assertSame(14.0, Calc::stockPosition(10, 2, 3, 0, 5));
+    }
+
+    public function testPurchaseNeedRefillsToMaximumPlusFullCommitment(): void
+    {
+        self::assertSame(0, Calc::purchaseNeed(10, 7, 22, 0));
+        self::assertSame(17, Calc::purchaseNeed(5, 7, 22, 0));
+        // Full shipment leaves the own warehouse: 10 − 4 < 7 → buy 22 + 4 − 10.
+        self::assertSame(16, Calc::purchaseNeed(10, 7, 22, 4));
+        self::assertSame(4, Calc::purchaseNeed(0, 0, 0, 4));
+        self::assertSame(0, Calc::purchaseNeed(0, 0, 0, 0));
+    }
+
+    public function testPriceRangeIncludesFeesTaxesAndHistory(): void
+    {
+        // cost 100, +20% / (1 − 16% − 4%) = 150; target +60% = 200.
+        self::assertSame(['minimum' => 150.0, 'maximum' => 200.0], Calc::priceRange(100, 20, 60, 16, 4));
+        self::assertSame(['minimum' => 150.0, 'maximum' => 230.0], Calc::priceRange(100, 20, 60, 16, 4, 230, 210));
+        self::assertSame(['minimum' => null, 'maximum' => null], Calc::priceRange(null, 20, 60, 16, 4));
+        self::assertSame(['minimum' => null, 'maximum' => null], Calc::priceRange(100, 20, 60, 90, 10));
+    }
+
+    public function testMarginAndPeriodProfit(): void
+    {
+        self::assertSame(40.0, Calc::marginPct(200, 120));
+        self::assertSame(-12.5, Calc::marginPct(80, 90));
+        self::assertNull(Calc::marginPct(100, null));
+        self::assertSame(300.0, Calc::periodProfit(1000, 10, 70));
+        self::assertSame(1000.0, Calc::periodProfit(1000, 10, null));
+    }
+
+    public function testGroupBySupplierRanksByTotalProfit(): void
+    {
+        $groups = Calc::groupBySupplier([
+            ['product_name' => 'A', 'supplier_id' => 1, 'supplier_name' => 'S1', 'total_profit' => 50, 'sold_quantity' => 5],
+            ['product_name' => 'B', 'supplier_id' => 2, 'supplier_name' => 'S2', 'total_profit' => 300, 'sold_quantity' => 2],
+            ['product_name' => 'C', 'supplier_id' => 1, 'supplier_name' => 'S1', 'total_profit' => 100, 'sold_quantity' => 1],
+            ['product_name' => 'D', 'supplier_id' => null, 'total_profit' => 10, 'sold_quantity' => 1],
+        ]);
+
+        self::assertSame([2, 1, null], array_column($groups, 'supplier_id'));
+        self::assertSame(['C', 'A'], array_column($groups[1]['rows'], 'product_name'));
+        self::assertSame(150.0, $groups[1]['total_profit']);
+        self::assertSame('Sem fornecedor', $groups[2]['supplier_name']);
+    }
+
+    public function testResolvePeriod(): void
+    {
+        $now = new \DateTimeImmutable('2026-12-15 10:00:00');
+        [$start, $end, $period] = Calc::resolvePeriod('week', null, null, $now);
+        self::assertSame(['2026-12-09', '2026-12-15', 'week'], [$start->format('Y-m-d'), $end->format('Y-m-d'), $period]);
+        [$start, , $period] = Calc::resolvePeriod(null, null, null, $now);
+        self::assertSame(['2026-11-16', 'month'], [$start->format('Y-m-d'), $period]);
+        [$start, $end, $period] = Calc::resolvePeriod('custom', '2026-12-01', '2026-11-01', $now);
+        self::assertSame(['2026-11-01', '2026-12-01', 'custom'], [$start->format('Y-m-d'), $end->format('Y-m-d'), $period]);
+    }
+
+    public function testFulfillmentInventoryDetection(): void
+    {
+        self::assertTrue(Calc::isFulfillmentInventory('fulfillment', 'Depósito'));
+        self::assertTrue(Calc::isFulfillmentInventory('sales', 'Full Mercado Livre'));
+        self::assertTrue(Calc::isFulfillmentInventory('sales', 'ML Full'));
+        self::assertFalse(Calc::isFulfillmentInventory('sales', 'Fullgás Depósito'));
+        self::assertFalse(Calc::isFulfillmentInventory('internal', 'Galpão'));
+    }
+
+    public function testSettingsDefaultsAndOverrides(): void
+    {
+        $settings = new AutoManageSettings(['referenceDays' => '90', 'fullRestockPct' => '35,5', 'purchaseFrequency' => 'MONTHLY', 'safetyDays' => '-3']);
+        self::assertSame(90, $settings->referenceDays());
+        self::assertSame(35.5, $settings->get('fullRestockPct'));
+        self::assertSame(30, $settings->purchaseIntervalDays());
+        self::assertSame(7, $settings->get('safetyDays'));
+        self::assertSame(7, (new AutoManageSettings(['purchaseFrequency' => 'bogus']))->purchaseIntervalDays());
+    }
+}
