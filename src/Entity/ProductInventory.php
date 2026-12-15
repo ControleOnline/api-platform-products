@@ -3,6 +3,7 @@
 namespace ControleOnline\Entity;
 
 use Symfony\Component\Serializer\Attribute\Groups;
+use ApiPlatform\Doctrine\Orm\Filter\BooleanFilter;
 use ApiPlatform\Doctrine\Orm\Filter\OrderFilter;
 use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
 use ApiPlatform\Metadata\ApiFilter;
@@ -35,6 +36,7 @@ use Doctrine\ORM\Mapping as ORM;
 )]
 #[ApiFilter(OrderFilter::class, properties: ['id', 'available', 'sales', 'purchases', 'transit'])]
 #[ApiFilter(SearchFilter::class, properties: ['id' => 'exact', 'inventory' => 'exact', 'product' => 'exact'])]
+#[ApiFilter(BooleanFilter::class, properties: ['autoManageStock', 'autoManagePrice'])]
 #[ORM\Table(name: 'product_inventory')]
 #[ORM\Index(name: 'inventory_id', columns: ['inventory_id'])]
 #[ORM\Index(name: 'product_id', columns: ['product_id'])]
@@ -81,6 +83,61 @@ class ProductInventory
     #[ORM\Column(type: 'integer', options: ['default' => 0])]
     #[Groups(['product_inventory:read', 'product_inventory:write'])]
     private int $maximum = 0;
+
+    /** Auto management of this stock (api-platform-products#27): the algorithm keeps minimum/maximum and creates purchase orders. */
+    #[ORM\Column(name: 'auto_manage_stock', type: 'boolean', options: ['default' => 1])]
+    #[Groups(['product_inventory:read', 'product_inventory:write'])]
+    private bool $autoManageStock = true;
+
+    /** Auto management of the price range of this stock/channel; the channel integration receives it (e.g. ML pricing automation). */
+    #[ORM\Column(name: 'auto_manage_price', type: 'boolean', options: ['default' => 1])]
+    #[Groups(['product_inventory:read', 'product_inventory:write'])]
+    private bool $autoManagePrice = true;
+
+    #[ORM\Column(name: 'minimum_price', type: 'decimal', precision: 10, scale: 2, nullable: true)]
+    #[Groups(['product_inventory:read', 'product_inventory:write'])]
+    private ?string $minimumPrice = null;
+
+    #[ORM\Column(name: 'maximum_price', type: 'decimal', precision: 10, scale: 2, nullable: true)]
+    #[Groups(['product_inventory:read', 'product_inventory:write'])]
+    private ?string $maximumPrice = null;
+
+    /** Share (%) of the channel restock suggestion sent to a fulfillment stock; null = company default (40). */
+    #[ORM\Column(name: 'restock_limit_pct', type: 'decimal', precision: 5, scale: 2, nullable: true)]
+    #[Groups(['product_inventory:read', 'product_inventory:write'])]
+    private ?string $restockLimitPct = null;
+
+    /** Cap of units per shipment to a fulfillment stock. */
+    #[ORM\Column(name: 'restock_max_quantity', type: 'integer', nullable: true)]
+    #[Groups(['product_inventory:read', 'product_inventory:write'])]
+    private ?int $restockMaxQuantity = null;
+
+    /** Restock suggestion of the channel (e.g. Mercado Livre Full replenishment); pluggable source. */
+    #[ORM\Column(name: 'restock_suggestion', type: 'integer', nullable: true)]
+    #[Groups(['product_inventory:read', 'product_inventory:write'])]
+    private ?int $restockSuggestion = null;
+
+    #[ORM\Column(name: 'restock_suggestion_source', type: 'string', length: 32, nullable: true)]
+    #[Groups(['product_inventory:read'])]
+    private ?string $restockSuggestionSource = null;
+
+    #[ORM\Column(name: 'restock_suggestion_at', type: 'datetime', nullable: true)]
+    #[Groups(['product_inventory:read'])]
+    private ?\DateTimeInterface $restockSuggestionAt = null;
+
+    /** Stock reported by the channel for a fulfillment warehouse (information only, never own stock). */
+    #[ORM\Column(name: 'external_stock', type: 'float', nullable: true)]
+    #[Groups(['product_inventory:read'])]
+    private ?float $externalStock = null;
+
+    #[ORM\Column(name: 'auto_managed_at', type: 'datetime', nullable: true)]
+    #[Groups(['product_inventory:read'])]
+    private ?\DateTimeInterface $autoManagedAt = null;
+
+    /** How the last calculation was made: parameters, demand, cost, results. */
+    #[ORM\Column(name: 'auto_manage_log', type: 'json', nullable: true)]
+    #[Groups(['product_inventory:read'])]
+    private ?array $autoManageLog = null;
 
     public function getId(): ?int
     {
@@ -159,5 +216,102 @@ class ProductInventory
     {
         $this->maximum = $maximum;
         return $this;
+    }
+
+    public function isAutoManageStock(): bool
+    {
+        return $this->autoManageStock;
+    }
+    public function setAutoManageStock(bool $autoManageStock): self
+    {
+        $this->autoManageStock = $autoManageStock;
+        return $this;
+    }
+
+    public function isAutoManagePrice(): bool
+    {
+        return $this->autoManagePrice;
+    }
+    public function setAutoManagePrice(bool $autoManagePrice): self
+    {
+        $this->autoManagePrice = $autoManagePrice;
+        return $this;
+    }
+
+    public function getMinimumPrice(): ?string
+    {
+        return $this->minimumPrice;
+    }
+    public function setMinimumPrice(?string $minimumPrice): self
+    {
+        $this->minimumPrice = $minimumPrice;
+        return $this;
+    }
+
+    public function getMaximumPrice(): ?string
+    {
+        return $this->maximumPrice;
+    }
+    public function setMaximumPrice(?string $maximumPrice): self
+    {
+        $this->maximumPrice = $maximumPrice;
+        return $this;
+    }
+
+    public function getRestockLimitPct(): ?string
+    {
+        return $this->restockLimitPct;
+    }
+    public function setRestockLimitPct(?string $restockLimitPct): self
+    {
+        $this->restockLimitPct = $restockLimitPct;
+        return $this;
+    }
+
+    public function getRestockMaxQuantity(): ?int
+    {
+        return $this->restockMaxQuantity;
+    }
+    public function setRestockMaxQuantity(?int $restockMaxQuantity): self
+    {
+        $this->restockMaxQuantity = $restockMaxQuantity;
+        return $this;
+    }
+
+    public function getRestockSuggestion(): ?int
+    {
+        return $this->restockSuggestion;
+    }
+    public function setRestockSuggestion(?int $restockSuggestion): self
+    {
+        $this->restockSuggestion = $restockSuggestion;
+        $this->restockSuggestionSource = $restockSuggestion === null ? null : 'manual';
+        $this->restockSuggestionAt = $restockSuggestion === null ? null : new \DateTime();
+        return $this;
+    }
+
+    public function getRestockSuggestionSource(): ?string
+    {
+        return $this->restockSuggestionSource;
+    }
+
+    public function getRestockSuggestionAt(): ?\DateTimeInterface
+    {
+        return $this->restockSuggestionAt;
+    }
+
+    public function getExternalStock(): ?float
+    {
+        return $this->externalStock;
+    }
+
+    public function getAutoManagedAt(): ?\DateTimeInterface
+    {
+        return $this->autoManagedAt;
+    }
+
+    public function getAutoManageLog(): ?array
+    {
+        return $this->autoManageLog;
     }
 }

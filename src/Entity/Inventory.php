@@ -46,6 +46,9 @@ use ControleOnline\Repository\InventoryRepository;
 ])]
 class Inventory
 {
+    /** Marketplace warehouse (e.g. Mercado Livre Full): the channel counts it, it is never own stock (api-platform-products#27). */
+    public const TYPE_FULFILLMENT = 'fulfillment';
+
     #[ORM\Column(name: 'id', type: 'integer', nullable: false)]
     #[ORM\Id]
     #[ORM\GeneratedValue(strategy: 'IDENTITY')]
@@ -128,5 +131,10 @@ class Inventory
     public function getShowcases(): Collection
     {
         return $this->showcases;
+    }
+
+    public function isFulfillment(): bool
+    {
+        return \ControleOnline\Service\AutoManage\AutoManageCalculator::isFulfillmentInventory($this->type, $this->inventory);
     }
 }
