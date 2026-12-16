@@ -40,3 +40,4 @@ jobs:
           });
           PHP
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/AutoManageCalculatorTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/CostEstimatePlannerTest.php

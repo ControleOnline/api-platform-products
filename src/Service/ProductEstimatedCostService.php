@@ -164,6 +164,7 @@ class ProductEstimatedCostService
 
         if (!$dryRun) {
             $this->storeSettings($companyId, array_merge($settings, ['real_costs' => $costs]));
+            $this->storeRealProductCosts($matched);
         }
         $generated = $dryRun ? null : $this->generate($companyId);
 
@@ -175,6 +176,30 @@ class ProductEstimatedCostService
             'regenerated' => $generated,
             'dry_run' => $dryRun,
         ];
+    }
+
+    /**
+     * The real cost also becomes the product cost (api-platform-products#48), replacing the estimate: the margin of
+     * the product list and the purchase drafts use it from now on.
+     *
+     * @param list<array{product_id: int, cost: float}> $matched
+     */
+    private function storeRealProductCosts(array $matched): void
+    {
+        $now = date('Y-m-d H:i:s');
+        foreach ($matched as $row) {
+            if ((float) $row['cost'] <= 0) {
+                continue;
+            }
+            try {
+                $this->connection()->executeStatement(
+                    'UPDATE product SET cost_price = ?, cost_estimated = 0, cost_source = ?, cost_updated_at = ? WHERE id = ?',
+                    [number_format((float) $row['cost'], 4, '.', ''), 'real_csv', $now, (int) $row['product_id']]
+                );
+            } catch (\Throwable) {
+                return; // schema without the product cost columns yet
+            }
+        }
     }
 
     /** Parses "sku;custo" (or comma/tab separated) CSV text; a header line is skipped. */
