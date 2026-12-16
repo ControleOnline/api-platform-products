@@ -24,6 +24,10 @@ final class AutoManageSettings
         'purchaseCustomDays' => 'auto-purchase-custom-days',
         // 0 = only stock and purchases: price ranges are not stored nor sent to the marketplaces (#41).
         'priceEnabled' => 'auto-manage-price-enabled',
+        // 1 = while a product has no real cost, its minimum price never goes below the price floor snapshot (#48).
+        'priceFloorEnabled' => 'auto-manage-price-floor-enabled',
+        // Window of the imported marketplace finance used for the effective fee rate of each product (#48).
+        'feeHistoryDays' => 'auto-manage-fee-history-days',
     ];
 
     public const DEFAULTS = [
@@ -40,6 +44,8 @@ final class AutoManageSettings
         'purchaseFrequency' => 'weekly',
         'purchaseCustomDays' => 7,
         'priceEnabled' => 1,
+        'priceFloorEnabled' => 0,
+        'feeHistoryDays' => 90,
     ];
 
     public const LAST_PURCHASE_RUN_KEY = 'auto-purchase-last-run';
@@ -69,6 +75,7 @@ final class AutoManageSettings
 
         $resolved['referenceDays'] = max(1, (int) $resolved['referenceDays']);
         $resolved['purchaseCustomDays'] = max(1, (int) $resolved['purchaseCustomDays']);
+        $resolved['feeHistoryDays'] = max(7, (int) $resolved['feeHistoryDays']);
         if (!in_array($resolved['purchaseFrequency'], ['daily', 'weekly', 'monthly', 'custom'], true)) {
             $resolved['purchaseFrequency'] = self::DEFAULTS['purchaseFrequency'];
         }
@@ -84,6 +91,11 @@ final class AutoManageSettings
     public function priceEnabled(): bool
     {
         return (float) $this->values['priceEnabled'] > 0;
+    }
+
+    public function priceFloorEnabled(): bool
+    {
+        return (float) $this->values['priceFloorEnabled'] > 0;
     }
 
     public function referenceDays(): int

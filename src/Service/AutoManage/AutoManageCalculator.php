@@ -93,6 +93,46 @@ final class AutoManageCalculator
         return ['minimum' => $minimum, 'maximum' => $maximum];
     }
 
+    /**
+     * Price floor (#48): while the cost is only an estimate, the minimum never goes below the price of the floor
+     * snapshot (the price of the day the automation was turned on); the maximum stays >= the minimum.
+     *
+     * @param array{minimum: ?float, maximum: ?float} $range
+     * @return array{minimum: ?float, maximum: ?float}
+     */
+    public static function applyPriceFloor(array $range, ?float $floor): array
+    {
+        if ($floor === null || $floor <= 0 || $range['minimum'] === null) {
+            return $range;
+        }
+        $minimum = max((float) $range['minimum'], round($floor, 2));
+
+        return ['minimum' => $minimum, 'maximum' => max((float) ($range['maximum'] ?? 0), $minimum)];
+    }
+
+    /**
+     * Effective fee rate (% of the sale price) from the imported finance: fees of each order are split among its
+     * items by revenue share. Null without revenue.
+     */
+    public static function effectiveFeePct(float $fees, float $revenue): ?float
+    {
+        if ($revenue <= 0) {
+            return null;
+        }
+
+        return round(max(0, $fees) / $revenue * 100, 2);
+    }
+
+    /** Net margin on the price after fees and taxes: (price × (1 − fee − tax) − cost) / price × 100. */
+    public static function netMarginPct(?float $price, ?float $cost, float $feePct, float $taxPct): ?float
+    {
+        if ($price === null || $price <= 0 || $cost === null || $cost <= 0) {
+            return null;
+        }
+
+        return round(($price * (1 - (max(0, $feePct) + max(0, $taxPct)) / 100) - $cost) / $price * 100, 1);
+    }
+
     public static function marginPct(?float $price, ?float $cost): ?float
     {
         if ($price === null || $price <= 0 || $cost === null || $cost <= 0) {
