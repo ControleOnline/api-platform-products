@@ -79,15 +79,17 @@ final class AutoManageCalculator
     }
 
     /** @return array{minimum: ?float, maximum: ?float} */
-    public static function priceRange(?float $cost, float $minMarkupPct, float $targetMarkupPct, float $feePct, float $taxPct, float $highestSoldPrice = 0, float $currentPrice = 0): array
+    public static function priceRange(?float $cost, float $minMarkupPct, float $targetMarkupPct, float $feePct, float $taxPct, float $highestSoldPrice = 0, float $currentPrice = 0, float $fixedFee = 0): array
     {
         $share = 1 - (max(0, $feePct) + max(0, $taxPct)) / 100;
         if ($cost === null || $cost <= 0 || $share <= 0.05) {
             return ['minimum' => null, 'maximum' => null];
         }
+        // $fixedFee: per-unit fees that do not grow with the price (fixed fee, shipping paid by the seller), #48.
+        $fixedFee = max(0, $fixedFee);
 
-        $minimum = round($cost * (1 + max(0, $minMarkupPct) / 100) / $share, 2);
-        $maximum = round($cost * (1 + max($minMarkupPct, $targetMarkupPct) / 100) / $share, 2);
+        $minimum = round(($cost * (1 + max(0, $minMarkupPct) / 100) + $fixedFee) / $share, 2);
+        $maximum = round(($cost * (1 + max($minMarkupPct, $targetMarkupPct) / 100) + $fixedFee) / $share, 2);
         $maximum = max($maximum, round($highestSoldPrice, 2), round($currentPrice, 2), $minimum);
 
         return ['minimum' => $minimum, 'maximum' => $maximum];
@@ -124,13 +126,32 @@ final class AutoManageCalculator
     }
 
     /** Net margin on the price after fees and taxes: (price × (1 − fee − tax) − cost) / price × 100. */
-    public static function netMarginPct(?float $price, ?float $cost, float $feePct, float $taxPct): ?float
+    public static function netMarginPct(?float $price, ?float $cost, float $feePct, float $taxPct, float $fixedFee = 0): ?float
     {
         if ($price === null || $price <= 0 || $cost === null || $cost <= 0) {
             return null;
         }
 
-        return round(($price * (1 - (max(0, $feePct) + max(0, $taxPct)) / 100) - $cost) / $price * 100, 1);
+        return round(($price * (1 - (max(0, $feePct) + max(0, $taxPct)) / 100) - max(0, $fixedFee) - $cost) / $price * 100, 1);
+    }
+
+    /**
+     * Splits the fees paid per unit into a share of the price (the commission, $commissionPct) and a fixed amount
+     * per unit (fixed fee, shipping paid by the seller), so a higher price does not inflate the fixed part (#48).
+     *
+     * @return array{pct: float, fixed: float}
+     */
+    public static function splitFees(float $feesPerUnit, float $averagePrice, float $commissionPct): array
+    {
+        if ($averagePrice <= 0 || $feesPerUnit <= 0) {
+            return ['pct' => 0.0, 'fixed' => 0.0];
+        }
+        $commission = $averagePrice * max(0, $commissionPct) / 100;
+        if ($feesPerUnit <= $commission) {
+            return ['pct' => round($feesPerUnit / $averagePrice * 100, 2), 'fixed' => 0.0];
+        }
+
+        return ['pct' => round(max(0, $commissionPct), 2), 'fixed' => round($feesPerUnit - $commission, 2)];
     }
 
     public static function marginPct(?float $price, ?float $cost): ?float
