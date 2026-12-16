@@ -22,6 +22,8 @@ final class AutoManageSettings
         'taxPct' => 'auto-manage-price-tax-pct',
         'purchaseFrequency' => 'auto-purchase-frequency',
         'purchaseCustomDays' => 'auto-purchase-custom-days',
+        // 0 = only stock and purchases: price ranges are not stored nor sent to the marketplaces (#41).
+        'priceEnabled' => 'auto-manage-price-enabled',
     ];
 
     public const DEFAULTS = [
@@ -37,6 +39,7 @@ final class AutoManageSettings
         'taxPct' => 0,
         'purchaseFrequency' => 'weekly',
         'purchaseCustomDays' => 7,
+        'priceEnabled' => 1,
     ];
 
     public const LAST_PURCHASE_RUN_KEY = 'auto-purchase-last-run';
@@ -51,6 +54,9 @@ final class AutoManageSettings
                 continue;
             }
             $raw = $values[$name];
+            if (is_bool($raw) || in_array(strtolower(trim((string) $raw)), ['true', 'false', 'yes', 'no', 'on', 'off'], true)) {
+                $raw = in_array(is_bool($raw) ? $raw : strtolower(trim((string) $raw)), [true, 'true', 'yes', 'on'], true) ? 1 : 0;
+            }
             if (is_string($default)) {
                 $resolved[$name] = strtolower(trim((string) $raw));
                 continue;
@@ -73,6 +79,11 @@ final class AutoManageSettings
     public function get(string $name): int|float|string
     {
         return $this->values[$name] ?? self::DEFAULTS[$name];
+    }
+
+    public function priceEnabled(): bool
+    {
+        return (float) $this->values['priceEnabled'] > 0;
     }
 
     public function referenceDays(): int
