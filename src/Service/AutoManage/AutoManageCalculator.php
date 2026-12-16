@@ -154,6 +154,36 @@ final class AutoManageCalculator
         return ['pct' => round(max(0, $commissionPct), 2), 'fixed' => round($feesPerUnit - $commission, 2)];
     }
 
+    /**
+     * Fees of a product from the listing fees downloaded from Mercado Livre (integration#251): for each listing,
+     * pct = percentage_fee and fixed = fixed_fee + seller shipping (own Flex delivery cost for Flex listings, empty
+     * = 0). With several listings the most expensive one (fees at its own price) wins, so the price never
+     * undercharges. Null without listings.
+     *
+     * @param list<array<string, mixed>>|null $listings
+     * @return array{pct: float, fixed: float}|null
+     */
+    public static function listingFees(?array $listings, ?float $flexPerDelivery): ?array
+    {
+        $best = null;
+        foreach ($listings ?? [] as $listing) {
+            if (!is_array($listing) || !is_numeric($listing['percentage_fee'] ?? null)) {
+                continue;
+            }
+            $pct = max(0, (float) $listing['percentage_fee']);
+            $isFlex = (bool) ($listing['flex'] ?? false) || ($listing['logistic_type'] ?? '') === 'self_service';
+            $shipping = $isFlex ? (float) ($flexPerDelivery ?? 0) : max(0, (float) ($listing['shipping_cost'] ?? 0));
+            $fixed = max(0, (float) ($listing['fixed_fee'] ?? 0)) + $shipping;
+            $price = max(0, (float) ($listing['price'] ?? 0));
+            $total = $price * $pct / 100 + $fixed;
+            if ($best === null || $total > $best['total']) {
+                $best = ['pct' => round($pct, 2), 'fixed' => round($fixed, 2), 'total' => $total];
+            }
+        }
+
+        return $best === null ? null : ['pct' => $best['pct'], 'fixed' => $best['fixed']];
+    }
+
     public static function marginPct(?float $price, ?float $cost): ?float
     {
         if ($price === null || $price <= 0 || $cost === null || $cost <= 0) {
