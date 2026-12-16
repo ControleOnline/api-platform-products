@@ -149,4 +149,17 @@ class AutoManageCalculatorTest extends TestCase
         self::assertSame(43.13, Calc::priceRange(13.5, 20, 60, 16, 0, 0, 27, 20.03)['minimum']);
         self::assertSame(-40.2, Calc::netMarginPct(27, 13.5, 16, 0, 20.03));
     }
+
+    public function testListingFeesUseTheMostExpensiveListingAndFlexCost(): void
+    {
+        $listings = [
+            ['price' => 50, 'percentage_fee' => 11.5, 'fixed_fee' => 6.25, 'shipping_cost' => 0, 'logistic_type' => 'drop_off'],
+            ['price' => 50, 'percentage_fee' => 16.5, 'fixed_fee' => 6.25, 'shipping_cost' => 0, 'logistic_type' => 'drop_off'],
+        ];
+        self::assertSame(['pct' => 16.5, 'fixed' => 6.25], Calc::listingFees($listings, null));
+        $flex = [['price' => 50, 'percentage_fee' => 11.5, 'fixed_fee' => 6.25, 'shipping_cost' => 20, 'flex' => true]];
+        self::assertSame(['pct' => 11.5, 'fixed' => 6.25], Calc::listingFees($flex, null));
+        self::assertSame(['pct' => 11.5, 'fixed' => 14.25], Calc::listingFees($flex, 8.0));
+        self::assertNull(Calc::listingFees([], null));
+    }
 }
