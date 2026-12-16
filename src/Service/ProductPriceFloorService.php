@@ -9,8 +9,10 @@ use Doctrine\ORM\EntityManagerInterface;
 /**
  * Price floor snapshot (api-platform-products#48): the price of each product on the day the price automation is
  * turned on. While the cost of the product is only an estimate, the automatic minimum price never goes below it
- * (config auto-manage-price-floor-enabled). Floor = the highest of the product price and its active Mercado Livre
- * listing prices. Written with DBAL, backup JSON before every change, one transaction.
+ * (config auto-manage-price-floor-enabled). Floor = the price the listing has TODAY on Mercado Livre (highest
+ * active listing price of the product); the product price is only the fallback when the product has no listing price.
+ * The ERP price may be outdated and must never raise a listing by itself. fromMarketplaceSnapshot() sets the floors
+ * from a snapshot of mercadolivre:pricing:sync --snapshot (price per listing). Written with DBAL, backup JSON before every change, one transaction.
  */
 class ProductPriceFloorService
 {
@@ -50,7 +52,7 @@ class ProductPriceFloorService
         $items = [];
         foreach ($products as $product) {
             $id = (int) $product['id'];
-            $floor = round(max((float) $product['price'], $listing[$id] ?? 0.0), 2);
+            $floor = round(($listing[$id] ?? 0.0) > 0 ? $listing[$id] : (float) $product['price'], 2);
             $current = $product['price_floor'] !== null ? (float) $product['price_floor'] : null;
             $action = 'keep';
             if ($floor > 0 && ($current === null || ($refresh && abs($current - $floor) >= 0.005))) {
@@ -61,6 +63,61 @@ class ProductPriceFloorService
         }
 
         $summary = ['company' => $companyId, 'products' => count($products), 'changes' => count($changes), 'dry_run' => $dryRun, 'backup' => null, 'items' => $items];
+        if ($dryRun || $changes === []) {
+            return $summary;
+        }
+        if ($backupDir !== null) {
+            $summary['backup'] = $this->backup($companyId, array_keys($changes), $backupDir);
+        }
+        $this->transactional(function (Connection $connection) use ($changes): void {
+            $now = date('Y-m-d H:i:s');
+            foreach ($changes as $id => $floor) {
+                $connection->executeStatement('UPDATE product SET price_floor = ?, price_floor_at = ? WHERE id = ?', [number_format($floor, 2, '.', ''), $now, $id]);
+            }
+        });
+
+        return $summary;
+    }
+
+    /**
+     * Floors from the Mercado Livre price snapshot (rows: product_id, item_id, price): floor = the snapshot price of
+     * the listing of the product (highest when the product has more than one listing). Products without a row keep
+     * their floor. Backup first, one transaction.
+     */
+    public function fromMarketplaceSnapshot(int $companyId, string $file, bool $dryRun = false, ?string $backupDir = null): array
+    {
+        $data = json_decode((string) @file_get_contents($file), true);
+        if (!is_array($data) || !is_array($data['rows'] ?? null)) {
+            throw new \RuntimeException('Snapshot inválido: ' . $file);
+        }
+        $prices = [];
+        foreach ($data['rows'] as $row) {
+            $id = (int) ($row['product_id'] ?? 0);
+            if ($id > 0 && is_numeric($row['price'] ?? null) && (float) $row['price'] > 0) {
+                $prices[$id] = max($prices[$id] ?? 0.0, round((float) $row['price'], 2));
+            }
+        }
+        $current = [];
+        if ($prices !== []) {
+            foreach ($this->connection()->fetchAllAssociative(
+                'SELECT id, sku, price, price_floor FROM product WHERE company_id = :company AND id IN (:ids)',
+                ['company' => $companyId, 'ids' => array_keys($prices)],
+                ['ids' => ArrayParameterType::INTEGER]
+            ) as $row) {
+                $current[(int) $row['id']] = $row;
+            }
+        }
+        $changes = [];
+        $items = [];
+        foreach ($current as $id => $row) {
+            $previous = $row['price_floor'] !== null ? (float) $row['price_floor'] : null;
+            $set = $previous === null || abs($previous - $prices[$id]) >= 0.005;
+            if ($set) {
+                $changes[$id] = $prices[$id];
+            }
+            $items[] = ['product_id' => $id, 'sku' => (string) $row['sku'], 'price' => (float) $row['price'], 'ml_price' => $prices[$id], 'previous_floor' => $previous, 'floor' => $prices[$id], 'action' => $set ? 'set' : 'keep'];
+        }
+        $summary = ['company' => $companyId, 'products' => count($current), 'changes' => count($changes), 'dry_run' => $dryRun, 'backup' => null, 'items' => $items];
         if ($dryRun || $changes === []) {
             return $summary;
         }
