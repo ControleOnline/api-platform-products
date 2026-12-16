@@ -13,6 +13,7 @@ use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Put;
 use ControleOnline\Repository\ProductShowcaseItemRepository;
 use Doctrine\ORM\Mapping as ORM;
+use Symfony\Bridge\Doctrine\Validator\Constraints\UniqueEntity;
 use Symfony\Component\Serializer\Attribute\Groups;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
@@ -55,6 +56,7 @@ use Symfony\Component\Validator\Context\ExecutionContextInterface;
 #[ORM\Index(name: 'product_showcase_item_product_active', columns: ['product_id', 'active'])]
 #[ORM\Index(name: 'product_showcase_item_inventory', columns: ['out_inventory_id'])]
 #[ORM\Entity(repositoryClass: ProductShowcaseItemRepository::class)]
+#[UniqueEntity(fields: ['showcase', 'product'], message: 'This product is already in the showcase.')]
 #[Assert\Callback('validateOwnership')]
 class ProductShowcaseItem
 {
