@@ -118,6 +118,33 @@ class Product
     #[Groups(['product_category:read', 'product_inventory:read', 'product:read', 'product_people:read', 'orders-queue:read', 'product_group_product:read', 'order_product:read', 'order_product_queue:read', 'order:read', 'order_details:read', 'order:write',  'product:write'])]
     private $description = '';
 
+    /**
+     * Product cost when no supplier has one (api-platform-products#48): a real cost (CSV of real costs) or an
+     * estimate (share of the sale price) flagged by costEstimated. Written by ProductCostEstimateService only.
+     */
+    #[ORM\Column(name: 'cost_price', type: 'decimal', precision: 12, scale: 4, nullable: true)]
+    #[Groups(['product:read'])]
+    private $costPrice = null;
+
+    #[ORM\Column(name: 'cost_estimated', type: 'boolean', nullable: false, options: ['default' => 0])]
+    #[Groups(['product:read'])]
+    private $costEstimated = false;
+
+    #[ORM\Column(name: 'cost_source', type: 'string', length: 40, nullable: true)]
+    #[Groups(['product:read'])]
+    private $costSource = null;
+
+    #[ORM\Column(name: 'cost_updated_at', type: 'datetime', nullable: true)]
+    private $costUpdatedAt = null;
+
+    /** Price snapshot used as the floor of the automatic minimum price while the cost is an estimate (#48). */
+    #[ORM\Column(name: 'price_floor', type: 'decimal', precision: 12, scale: 2, nullable: true)]
+    #[Groups(['product:read'])]
+    private $priceFloor = null;
+
+    #[ORM\Column(name: 'price_floor_at', type: 'datetime', nullable: true)]
+    private $priceFloorAt = null;
+
     #[ApiFilter(filterClass: SearchFilter::class, properties: ['featured' => 'exact'])]
     #[ORM\Column(name: 'featured', type: 'boolean', nullable: false, options: ['default' => '0'])]
     #[Groups(['product_category:read', 'product_inventory:read', 'product:read', 'orders-queue:read', 'product_group_product:read', 'order_product:read', 'order_product_queue:read', 'order:read', 'order_details:read', 'order:write',  'product:write'])]
@@ -363,12 +390,72 @@ class Product
         return $this->extraData;
     }
 
+    public function getCostPrice(): ?float
+    {
+        return $this->costPrice === null ? null : (float) $this->costPrice;
+    }
+
+    public function isCostEstimated(): bool
+    {
+        return (bool) $this->costEstimated;
+    }
+
+    public function getCostSource(): ?string
+    {
+        return $this->costSource;
+    }
+
+    public function getCostUpdatedAt(): ?\DateTimeInterface
+    {
+        return $this->costUpdatedAt;
+    }
+
+    public function getPriceFloor(): ?float
+    {
+        return $this->priceFloor === null ? null : (float) $this->priceFloor;
+    }
+
+    public function getPriceFloorAt(): ?\DateTimeInterface
+    {
+        return $this->priceFloorAt;
+    }
+
     /**
      * Current unit cost: cost price of the preferred supplier (lowest priority, then cheapest)
-     * (api-platform-products#27). Null when no supplier has a cost.
+     * (api-platform-products#27), else the product cost (real or estimated, api-platform-products#48).
+     * Null when there is no cost at all.
      */
     #[Groups(['product:read'])]
     public function getCurrentCost(): ?float
+    {
+        $supplier = $this->getSupplierCost();
+        if ($supplier !== null) {
+            return $supplier;
+        }
+        $own = $this->getCostPrice();
+
+        return $own !== null && $own > 0 ? $own : null;
+    }
+
+    /** True when the current cost is an estimate (no supplier cost and the product cost is flagged as estimated). */
+    #[Groups(['product:read'])]
+    public function getCurrentCostEstimated(): bool
+    {
+        return $this->getSupplierCost() === null && $this->getCurrentCost() !== null && $this->isCostEstimated();
+    }
+
+    /** supplier | the product cost_source (real_csv, estimated_ml_listing, estimated_product_price…) | null. */
+    #[Groups(['product:read'])]
+    public function getCurrentCostSource(): ?string
+    {
+        if ($this->getSupplierCost() !== null) {
+            return 'supplier';
+        }
+
+        return $this->getCurrentCost() !== null ? ($this->costSource ?? ($this->isCostEstimated() ? 'estimated' : 'product')) : null;
+    }
+
+    private function getSupplierCost(): ?float
     {
         $best = null;
         foreach ($this->productPeople ?? [] as $productPeople) {
