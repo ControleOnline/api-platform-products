@@ -588,6 +588,7 @@ class ProductAutoManageService
 
         $referenceSales = $this->salesByProduct($companyId, $referenceStart, $now);
         $marketplaceFees = $this->marketplaceFeeRates($companyId, $now->modify(sprintf('-%d days', (int) $settings->get('feeHistoryDays'))));
+        $listingFees = $this->listingFeeConfigs($company);
         $periodSales = $periodStart && $periodEnd ? $this->salesByProduct($companyId, $periodStart, $periodEnd) : [];
         // The routine's own open drafts are rebuilt on every run: they are neither an open purchase nor a cost (#48).
         $ownDraft = ['draft' => $this->draftStatusId() ?? 0, 'auto' => '%"' . self::AUTO_PURCHASE_KEY . '"%'];
@@ -707,7 +708,15 @@ class ProductAutoManageService
             // Product history: commission share (config mercadoLivreFeePct) + the rest as a fixed amount per unit.
             $mlFixedFee = 0.0;
             $mlEffectivePct = null;
-            if (isset($marketplaceFees['products'][$productId])) {
+            $mlExtraTaxPct = 0.0;
+            $listing = Calc::listingFees($listingFees['items'][$productId] ?? null, $listingFees['flex_per_delivery']);
+            if ($listing !== null) {
+                // Fees downloaded from Mercado Livre for the listing (integration#251): commission % + fixed fee +
+                // shipping paid by the seller (own Flex delivery cost for Flex listings) + retained taxes observed.
+                [$mlFeePct, $mlFixedFee, $mlFeeSource] = [$listing['pct'], $listing['fixed'], 'ml_listing_fees'];
+                $mlExtraTaxPct = $listingFees['observed_tax_pct'];
+                $mlEffectivePct = $price > 0 ? round($mlFeePct + $mlExtraTaxPct + $mlFixedFee / $price * 100, 2) : null;
+            } elseif (isset($marketplaceFees['products'][$productId])) {
                 $history = $marketplaceFees['products'][$productId];
                 $split = Calc::splitFees($history['fees_per_unit'], $history['average_price'], (float) $settings->get('mercadoLivreFeePct'));
                 [$mlFeePct, $mlFixedFee, $mlFeeSource, $mlEffectivePct] = [$split['pct'], $split['fixed'], 'finance_product', $history['effective_pct']];
@@ -716,6 +725,9 @@ class ProductAutoManageService
             } else {
                 [$mlFeePct, $mlFeeSource] = [(float) $settings->get('mercadoLivreFeePct'), 'config'];
             }
+            // Packaging per unit (product override, else the company default) is part of the unit cost of the price.
+            $packaging = $listingFees['packaging_overrides'][$productId] ?? $listingFees['packaging_default'];
+            $priceCost = $unitCost !== null ? $unitCost + $packaging : null;
             // Price floor (#48): only while there is no real cost (estimated or unknown cost).
             $floor = $product['price_floor'] !== null && (float) $product['price_floor'] > 0 ? (float) $product['price_floor'] : null;
             $floorActive = $settings->priceFloorEnabled() && $floor !== null && ($costSource === null || str_starts_with($costSource, 'estimated'));
@@ -728,7 +740,8 @@ class ProductAutoManageService
                 $row['fee_pct'] = $feePct;
                 $row['fee_source'] = $isMarketplace ? $mlFeeSource : 'config';
                 $row['fixed_fee'] = $isMarketplace ? $mlFixedFee : 0.0;
-                $range = Calc::priceRange($unitCost, (float) $settings->get('minMarkupPct'), (float) $settings->get('targetMarkupPct'), $feePct, (float) $settings->get('taxPct'), (float) $sold['max_price'], $price, $row['fixed_fee']);
+                $rowTaxPct = (float) $settings->get('taxPct') + ($isMarketplace ? $mlExtraTaxPct : 0.0);
+                $range = Calc::priceRange($priceCost, (float) $settings->get('minMarkupPct'), (float) $settings->get('targetMarkupPct'), $feePct, $rowTaxPct, (float) $sold['max_price'], $price, $row['fixed_fee']);
                 $row['price_range_calculated'] = $range;
                 $row['price_range'] = $floorActive ? Calc::applyPriceFloor($range, $floor) : $range;
                 $row['price_floor_active'] = $floorActive;
@@ -769,6 +782,9 @@ class ProductAutoManageService
                 'ml_fee_pct' => $mlFeePct,
                 'ml_fee_source' => $mlFeeSource,
                 'ml_fixed_fee' => $mlFixedFee,
+                'ml_extra_tax_pct' => $mlExtraTaxPct,
+                'packaging_cost' => $packaging,
+                'flex_cost_configured' => $listingFees['flex_per_delivery'] !== null,
                 'ml_effective_fee_pct' => $mlEffectivePct,
                 'units_sold' => $sold['qty'],
                 'daily_demand' => $daily,
@@ -778,6 +794,52 @@ class ProductAutoManageService
         }
 
         return $result;
+    }
+
+    /**
+     * Fee configs written by the Mercado Livre fees worker (integration#251): per-product listing fees, own Flex
+     * delivery cost and packaging. Empty values count as 0 (the owner fills them in).
+     *
+     * @return array{items: array<int, list<array>>, flex_per_delivery: ?float, observed_tax_pct: float, packaging_default: float, packaging_overrides: array<int, float>}
+     */
+    private function listingFeeConfigs(People $company): array
+    {
+        $read = function (string $key) use ($company): array {
+            $value = $this->configService->getConfig($company, $key, true);
+            if (is_string($value)) {
+                $value = json_decode($value, true);
+            }
+
+            return is_array($value) ? $value : [];
+        };
+        $items = [];
+        foreach ($read('mercado-livre-fees-items') as $productId => $rows) {
+            if (is_array($rows)) {
+                $items[(int) $productId] = array_values(array_filter($rows, 'is_array'));
+            }
+        }
+        $flex = $read('mercado-livre-flex-cost');
+        $fees = $read('mercado-livre-fees');
+        $packagingDefault = 0.0;
+        foreach ((array) ($read('product-packaging-default')['items'] ?? []) as $item) {
+            if (is_array($item)) {
+                $packagingDefault += max(0, (float) ($item['unit_cost'] ?? 0)) * max(0, (float) ($item['quantity'] ?? 1));
+            }
+        }
+        $overrides = [];
+        foreach ($read('product-packaging-overrides') as $productId => $cost) {
+            if (is_numeric($cost)) {
+                $overrides[(int) $productId] = max(0, (float) $cost);
+            }
+        }
+
+        return [
+            'items' => $items,
+            'flex_per_delivery' => is_numeric($flex['per_delivery'] ?? null) ? (float) $flex['per_delivery'] : null,
+            'observed_tax_pct' => is_numeric($fees['observed']['total']['tax_pct'] ?? null) ? max(0, (float) $fees['observed']['total']['tax_pct']) : 0.0,
+            'packaging_default' => round($packagingDefault, 4),
+            'packaging_overrides' => $overrides,
+        ];
     }
 
     /** Finance categories (created by the marketplace finance import) that are a cost of each sale (#48). */
@@ -898,12 +960,15 @@ class ProductAutoManageService
                 'price_floor' => $floor,
                 'fee_pct' => $product['ml_fee_pct'],
                 'fixed_fee' => $product['ml_fixed_fee'],
+                'packaging_cost' => $product['packaging_cost'],
+                'flex_cost_configured' => $product['flex_cost_configured'],
+                'extra_tax_pct' => $product['ml_extra_tax_pct'],
                 'effective_fee_pct' => $product['ml_effective_fee_pct'],
                 'fee_source' => $product['ml_fee_source'],
                 'tax_pct' => $taxPct,
                 'unit_cost' => $product['unit_cost'],
                 'cost_source' => $product['cost_source'],
-                'net_margin_pct_at_price' => Calc::netMarginPct($price, $product['unit_cost'], (float) $product['ml_fee_pct'], $taxPct, (float) $product['ml_fixed_fee']),
+                'net_margin_pct_at_price' => Calc::netMarginPct($price, $product['unit_cost'] !== null ? $product['unit_cost'] + $product['packaging_cost'] : null, (float) $product['ml_fee_pct'], $taxPct + $product['ml_extra_tax_pct'], (float) $product['ml_fixed_fee']),
                 'calculated_minimum' => $calculated['minimum'] ?? null,
                 'minimum' => $range['minimum'] ?? null,
                 'maximum' => $range['maximum'] ?? null,
