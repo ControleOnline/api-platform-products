@@ -139,4 +139,14 @@ class AutoManageCalculatorTest extends TestCase
         self::assertTrue((new AutoManageSettings(['priceFloorEnabled' => '1']))->priceFloorEnabled());
         self::assertSame(90, (int) (new AutoManageSettings())->get('feeHistoryDays'));
     }
+
+    public function testFeesSplitIntoCommissionAndFixedPerUnit(): void
+    {
+        // R$ 27 item paying R$ 24,35 per unit: 16% commission (4,32) + 20,03 fixed (shipping/fixed fee).
+        self::assertSame(['pct' => 16.0, 'fixed' => 20.03], Calc::splitFees(24.35, 27.0, 16));
+        self::assertSame(['pct' => 10.0, 'fixed' => 0.0], Calc::splitFees(10.0, 100.0, 16));
+        // min = (13,50 × 1,2 + 20,03) / 0,84
+        self::assertSame(43.13, Calc::priceRange(13.5, 20, 60, 16, 0, 0, 27, 20.03)['minimum']);
+        self::assertSame(-40.2, Calc::netMarginPct(27, 13.5, 16, 0, 20.03));
+    }
 }

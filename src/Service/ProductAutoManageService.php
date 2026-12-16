@@ -132,6 +132,7 @@ class ProductAutoManageService
                     'price_suggestion' => $row['price_range'],
                     'fee_pct' => $row['fee_pct'] ?? null,
                     'fee_source' => $row['fee_source'] ?? null,
+                    'fixed_fee' => $row['fixed_fee'] ?? null,
                     'price_calculated' => $row['price_range_calculated'] ?? null,
                     'price_floor' => $product['price_floor'],
                     'price_floor_active' => (bool) ($row['price_floor_active'] ?? false),
@@ -703,10 +704,15 @@ class ProductAutoManageService
             // Mercado Livre fee: the effective rate of the product from the imported finance (commission by listing
             // type, fixed fee, shipping paid by the seller, Mercado Pago/financing fees, retained taxes), else the
             // rate of the whole company, else the configured percentage (#48).
+            // Product history: commission share (config mercadoLivreFeePct) + the rest as a fixed amount per unit.
+            $mlFixedFee = 0.0;
+            $mlEffectivePct = null;
             if (isset($marketplaceFees['products'][$productId])) {
-                [$mlFeePct, $mlFeeSource] = [$marketplaceFees['products'][$productId], 'finance_product'];
+                $history = $marketplaceFees['products'][$productId];
+                $split = Calc::splitFees($history['fees_per_unit'], $history['average_price'], (float) $settings->get('mercadoLivreFeePct'));
+                [$mlFeePct, $mlFixedFee, $mlFeeSource, $mlEffectivePct] = [$split['pct'], $split['fixed'], 'finance_product', $history['effective_pct']];
             } elseif ($marketplaceFees['company'] !== null) {
-                [$mlFeePct, $mlFeeSource] = [$marketplaceFees['company'], 'finance_company'];
+                [$mlFeePct, $mlFeeSource, $mlEffectivePct] = [$marketplaceFees['company'], 'finance_company', $marketplaceFees['company']];
             } else {
                 [$mlFeePct, $mlFeeSource] = [(float) $settings->get('mercadoLivreFeePct'), 'config'];
             }
@@ -721,7 +727,8 @@ class ProductAutoManageService
                 $feePct = $isMarketplace ? $mlFeePct : (float) $settings->get('feePct');
                 $row['fee_pct'] = $feePct;
                 $row['fee_source'] = $isMarketplace ? $mlFeeSource : 'config';
-                $range = Calc::priceRange($unitCost, (float) $settings->get('minMarkupPct'), (float) $settings->get('targetMarkupPct'), $feePct, (float) $settings->get('taxPct'), (float) $sold['max_price'], $price);
+                $row['fixed_fee'] = $isMarketplace ? $mlFixedFee : 0.0;
+                $range = Calc::priceRange($unitCost, (float) $settings->get('minMarkupPct'), (float) $settings->get('targetMarkupPct'), $feePct, (float) $settings->get('taxPct'), (float) $sold['max_price'], $price, $row['fixed_fee']);
                 $row['price_range_calculated'] = $range;
                 $row['price_range'] = $floorActive ? Calc::applyPriceFloor($range, $floor) : $range;
                 $row['price_floor_active'] = $floorActive;
@@ -761,6 +768,8 @@ class ProductAutoManageService
                 'price_floor_active' => $floorActive,
                 'ml_fee_pct' => $mlFeePct,
                 'ml_fee_source' => $mlFeeSource,
+                'ml_fixed_fee' => $mlFixedFee,
+                'ml_effective_fee_pct' => $mlEffectivePct,
                 'units_sold' => $sold['qty'],
                 'daily_demand' => $daily,
                 'period_units' => $period['qty'],
@@ -785,7 +794,7 @@ class ProductAutoManageService
      * entries imported for each sale since $since (canceled sales excluded). Each order's fees are split among its
      * items by revenue share.
      *
-     * @return array{products: array<int, float>, company: ?float, orders: int}
+     * @return array{products: array<int, array{effective_pct: float, fees_per_unit: float, average_price: float}>, company: ?float, orders: int}
      */
     public function marketplaceFeeRates(int $companyId, \DateTimeImmutable $since): array
     {
@@ -811,7 +820,7 @@ class ProductAutoManageService
                 return ['products' => [], 'company' => null, 'orders' => 0];
             }
             $items = $connection->fetchAllAssociative(
-                'SELECT op.order_id, op.product_id, op.total FROM order_product op
+                'SELECT op.order_id, op.product_id, op.total, op.quantity FROM order_product op
                   WHERE op.order_id IN (:orders) AND op.order_product_id IS NULL AND op.total > 0',
                 ['orders' => array_keys($fees)],
                 ['orders' => ArrayParameterType::INTEGER]
@@ -834,14 +843,19 @@ class ProductAutoManageService
             $productId = (int) $item['product_id'];
             $byProduct[$productId]['fees'] = ($byProduct[$productId]['fees'] ?? 0) + $fees[$orderId] * $share;
             $byProduct[$productId]['revenue'] = ($byProduct[$productId]['revenue'] ?? 0) + $revenue;
+            $byProduct[$productId]['qty'] = ($byProduct[$productId]['qty'] ?? 0) + max(0, (float) $item['quantity']);
             $totalFees += $fees[$orderId] * $share;
             $totalRevenue += $revenue;
         }
         $products = [];
         foreach ($byProduct as $productId => $row) {
             $rate = Calc::effectiveFeePct($row['fees'], $row['revenue']);
-            if ($rate !== null) {
-                $products[$productId] = $rate;
+            if ($rate !== null && ($row['qty'] ?? 0) > 0) {
+                $products[$productId] = [
+                    'effective_pct' => $rate,
+                    'fees_per_unit' => round($row['fees'] / $row['qty'], 4),
+                    'average_price' => round($row['revenue'] / $row['qty'], 4),
+                ];
             }
         }
 
@@ -883,11 +897,13 @@ class ProductAutoManageService
                 'price' => $price,
                 'price_floor' => $floor,
                 'fee_pct' => $product['ml_fee_pct'],
+                'fixed_fee' => $product['ml_fixed_fee'],
+                'effective_fee_pct' => $product['ml_effective_fee_pct'],
                 'fee_source' => $product['ml_fee_source'],
                 'tax_pct' => $taxPct,
                 'unit_cost' => $product['unit_cost'],
                 'cost_source' => $product['cost_source'],
-                'net_margin_pct_at_price' => Calc::netMarginPct($price, $product['unit_cost'], (float) $product['ml_fee_pct'], $taxPct),
+                'net_margin_pct_at_price' => Calc::netMarginPct($price, $product['unit_cost'], (float) $product['ml_fee_pct'], $taxPct, (float) $product['ml_fixed_fee']),
                 'calculated_minimum' => $calculated['minimum'] ?? null,
                 'minimum' => $range['minimum'] ?? null,
                 'maximum' => $range['maximum'] ?? null,
