@@ -21,6 +21,7 @@ use Symfony\Component\Lock\LockFactory;
  *
  *   products:price:floor --domain=<t> --company=1 --preview            read only: price, fees, cost, margin, new range
  *   products:price:floor --domain=<t> --company=1 --snapshot [--refresh] [--dry-run]   store today's price as floor
+ *   products:price:floor --domain=<t> --company=1 --from-ml-snapshot=<file> [--dry-run]  floors = listing prices of a ML snapshot
  *   products:price:floor --domain=<t> --company=1 --enable [--dry-run]  price automation on, with floor
  *   products:price:floor --domain=<t> --company=1 --disable             price automation off (floors kept)
  *   products:price:floor --domain=<t> --company=1 --clear               remove the floors (backup first)
@@ -65,7 +66,8 @@ class ProductPriceFloorCommand extends DefaultCommand
         $this
             ->addOption('company', null, InputOption::VALUE_REQUIRED, 'ID da empresa (people)')
             ->addOption('preview', null, InputOption::VALUE_NONE, 'Só leitura: preço atual, taxas, custo, margem no preço atual e a nova faixa')
-            ->addOption('snapshot', null, InputOption::VALUE_NONE, 'Grava o preço de hoje (maior entre produto e anúncios ML) como piso')
+            ->addOption('snapshot', null, InputOption::VALUE_NONE, 'Grava o preço de hoje do anúncio ML como piso (preço do produto só sem anúncio)')
+            ->addOption('from-ml-snapshot', null, InputOption::VALUE_REQUIRED, 'Grava como piso o preço de cada anúncio num snapshot do mercadolivre:pricing:sync --snapshot')
             ->addOption('refresh', null, InputOption::VALUE_NONE, 'Com --snapshot: regrava também os pisos existentes')
             ->addOption('enable', null, InputOption::VALUE_NONE, 'Liga o preço automático com piso (auto-manage-price-enabled=1, auto-manage-price-floor-enabled=1)')
             ->addOption('disable', null, InputOption::VALUE_NONE, 'Desliga o preço automático (auto-manage-price-enabled=0); os pisos ficam')
@@ -90,6 +92,13 @@ class ProductPriceFloorCommand extends DefaultCommand
             return Command::INVALID;
         }
 
+        if ($file = $input->getOption('from-ml-snapshot')) {
+            $result = $this->floorService->fromMarketplaceSnapshot($companyId, (string) $file, $dryRun, $backupDir);
+            if (!$input->getOption('json')) {
+                $result['items'] = array_values(array_filter($result['items'], static fn(array $r): bool => $r['action'] !== 'keep'));
+            }
+            return $this->write($output, $result);
+        }
         if ($input->getOption('snapshot')) {
             $result = $this->floorService->snapshot($companyId, (bool) $input->getOption('refresh'), $dryRun, $backupDir);
             if (!$input->getOption('json')) {
