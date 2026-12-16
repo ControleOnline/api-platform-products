@@ -123,10 +123,10 @@ class ProductPriceFloorCommand extends DefaultCommand
                 'minimum_below_floor' => count($below),
                 'settings' => array_intersect_key($preview['settings'], array_flip(['minMarkupPct', 'targetMarkupPct', 'mercadoLivreFeePct', 'taxPct', 'priceEnabled', 'priceFloorEnabled', 'feeHistoryDays'])),
             ], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
-            $output->writeln('id;sku;preco_atual;piso;taxa_pct;origem_taxa;imposto_pct;custo;origem_custo;margem_liq_no_preco_atual;min_calculado;min;max');
+            $output->writeln('id;sku;preco_atual;piso;taxa_efetiva_pct;comissao_pct;taxa_fixa_un;origem_taxa;imposto_pct;custo;origem_custo;margem_liq_no_preco_atual;min_calculado;min;max');
             foreach ($items as $r) {
                 $output->writeln(implode(';', [
-                    $r['product_id'], $r['sku'], self::n($r['price']), self::n($r['price_floor']), self::n($r['fee_pct']), $r['fee_source'],
+                    $r['product_id'], $r['sku'], self::n($r['price']), self::n($r['price_floor']), self::n($r['effective_fee_pct']), self::n($r['fee_pct']), self::n($r['fixed_fee']), $r['fee_source'],
                     self::n($r['tax_pct']), self::n($r['unit_cost']), (string) $r['cost_source'], self::n($r['net_margin_pct_at_price'], 1),
                     self::n($r['calculated_minimum']), self::n($r['minimum']), self::n($r['maximum']),
                 ]));
