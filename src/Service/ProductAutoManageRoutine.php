@@ -2,17 +2,24 @@
 
 namespace ControleOnline\Service;
 
+use ControleOnline\Entity\People;
+
 /**
  * Maintenance routine "products_auto_manage" (api-platform-products#27): enable it and give it a cron in the
- * "maintenance-routines" config of the main company (e.g. daily at 06:00). Per company it recalculates the
- * stock/price ranges of every stock and, when the configured purchase frequency is due (weekly by default,
- * config auto-purchase-frequency), creates the automatic purchase orders as drafts.
+ * "maintenance-routines" config of the main company (e.g. daily at 06:00). Per company it refreshes the estimated
+ * product cost when the company turned it on (#48), recalculates the stock/price ranges of every stock and builds
+ * the purchase drafts (one per supplier, plus "Fornecedor a definir"): an open draft of the routine is rebuilt
+ * every day; a new one only when the configured purchase frequency is due (weekly by default,
+ * config auto-purchase-frequency).
  */
 class ProductAutoManageRoutine implements MaintenanceRoutineInterface
 {
     public const KEY = 'products_auto_manage';
 
-    public function __construct(private ProductAutoManageService $autoManageService) {}
+    public function __construct(
+        private ProductAutoManageService $autoManageService,
+        private ProductCostEstimateService $costEstimateService,
+    ) {}
 
     public function key(): string
     {
@@ -26,25 +33,31 @@ class ProductAutoManageRoutine implements MaintenanceRoutineInterface
 
     public function description(): string
     {
-        return 'Recalcula estoque mínimo/máximo e preço mínimo/máximo de cada estoque pelas vendas e gera os pedidos '
-            . 'de compra (rascunho, por fornecedor) na periodicidade configurada.';
+        return 'Atualiza o custo estimado (quando ligado), recalcula estoque mínimo/máximo e preço mínimo/máximo de cada '
+            . 'estoque pelas vendas e gera os pedidos de compra (rascunho, por fornecedor ou "Fornecedor a definir").';
     }
 
     public function run(): array
     {
         $summary = [];
         foreach ($this->autoManageService->getManagedCompanies() as $company) {
-            $key = (string) $company->getId();
-            try {
-                $summary[$key] = [
-                    'recalculate' => $this->autoManageService->recalculate($company),
-                    'purchase_orders' => $this->autoManageService->generatePurchaseOrders($company),
-                ];
-            } catch (\Throwable $exception) {
-                $summary[$key] = ['success' => false, 'error' => $exception->getMessage()];
-            }
+            $summary[(string) $company->getId()] = $this->runCompany($company);
         }
 
         return $summary;
+    }
+
+    /** One company; $forcePurchase ignores the purchase frequency; $dispatchPrices = false stores the price ranges without sending them. */
+    public function runCompany(People $company, bool $forcePurchase = false, bool $dispatchPrices = true): array
+    {
+        try {
+            return [
+                'cost_estimate' => $this->costEstimateService->refresh((int) $company->getId()),
+                'recalculate' => $this->autoManageService->recalculate($company, $dispatchPrices),
+                'purchase_orders' => $this->autoManageService->generatePurchaseOrders($company, $forcePurchase),
+            ];
+        } catch (\Throwable $exception) {
+            return ['success' => false, 'error' => $exception->getMessage()];
+        }
     }
 }

@@ -74,9 +74,10 @@ class ProductAutoManageService
 
     /**
      * Recalculates every stock of the company. Stocks with the flag on get the new values stored; stocks with
-     * the flag off only get the suggestion in auto_manage_log.
+     * the flag off only get the suggestion in auto_manage_log. $dispatchPrices = false: the new price ranges are
+     * stored but not sent to the marketplaces now (preview them with mercadolivre:pricing:sync --dry-run first).
      */
-    public function recalculate(People $company): array
+    public function recalculate(People $company, bool $dispatchPrices = true): array
     {
         $settings = $this->getSettings($company);
         $analysis = $this->analyze($company, $settings, null, null);
@@ -130,6 +131,10 @@ class ProductAutoManageService
                     'full_commitment' => $product['full_commitment'],
                     'price_suggestion' => $row['price_range'],
                     'fee_pct' => $row['fee_pct'] ?? null,
+                    'fee_source' => $row['fee_source'] ?? null,
+                    'price_calculated' => $row['price_range_calculated'] ?? null,
+                    'price_floor' => $product['price_floor'],
+                    'price_floor_active' => (bool) ($row['price_floor_active'] ?? false),
                     'stock_applied' => false,
                     'price_applied' => false,
                 ];
@@ -166,7 +171,7 @@ class ProductAutoManageService
             }
         }
 
-        if ($priceChanged !== [] && $this->dispatcher) {
+        if ($dispatchPrices && $priceChanged !== [] && $this->dispatcher) {
             $this->dispatcher->dispatch(new ProductInventoryPriceRangeChangedEvent((int) $company->getId(), $priceChanged));
         }
         $summary['price_changed_ids'] = $priceChanged;
@@ -229,96 +234,239 @@ class ProductAutoManageService
     }
 
     /**
-     * Creates one purchase order per supplier for the stocks with auto_manage_stock on that fell below the
-     * minimum. Orders start as real status "pending", label "draft", for the buyer to review and send.
+     * Purchase drafts of the stocks with auto_manage_stock on that fell below the minimum: one order per supplier,
+     * and one single draft "Fornecedor a definir" (placeholder person of the tenant) for the products without a
+     * supplier (#48). Items valued at the current cost (real or estimated), ranked by total profit in the last 30
+     * days, then by units sold. Orders are real status "pending", label "draft", for the buyer to review and send.
+     *
+     * An open draft of the routine (still "draft") is rebuilt in place instead of creating another one; a draft
+     * whose group has nothing left to buy is removed. New drafts only when the configured frequency is due
+     * (or $force).
      */
     public function generatePurchaseOrders(People $company, bool $force = false): array
     {
         $settings = $this->getSettings($company);
-        if (!$force && !$this->isPurchaseGenerationDue($company, $settings)) {
+        $drafts = $this->openDrafts($company);
+        if (!$force && $drafts === [] && !$this->isPurchaseGenerationDue($company, $settings)) {
             return ['company' => (int) $company->getId(), 'skipped' => 'not_due', 'orders' => []];
         }
 
-        $analysis = $this->analyze($company, $settings, null, null);
-        $bySupplier = [];
-        $withoutSupplier = [];
+        [$start, $end] = Calc::resolvePeriod('month', null, null);
+        $analysis = $this->analyze($company, $settings, $start, $end);
+        $rows = [];
         foreach ($analysis as $product) {
             if ($product['needed'] <= 0 || $product['own_row'] === null || (int) $product['own_row']['auto_manage_stock'] !== 1) {
                 continue;
             }
-            if ($product['supplier_id'] === null) {
-                $withoutSupplier[] = ['product_id' => $product['product_id'], 'product_name' => $product['product_name'], 'needed' => $product['needed']];
-                continue;
-            }
-            $bySupplier[$product['supplier_id']][] = $product;
+            $rows[] = $this->suggestionRow($company, $product);
         }
 
-        $created = [];
-        if ($bySupplier !== []) {
+        $result = [
+            'company' => (int) $company->getId(),
+            'status' => 'pending/' . self::DRAFT_STATUS,
+            'period' => ['from' => $start->format('Y-m-d'), 'to' => $end->format('Y-m-d')],
+            'orders' => [],
+            'removed_drafts' => [],
+            'without_supplier' => [],
+        ];
+        $touched = [];
+        $groups = Calc::groupBySupplier($rows);
+        if ($groups !== []) {
             $status = $this->draftStatus();
             $productStatus = $this->statusService->discoveryStatus('open', 'open', 'order_product');
-            foreach ($bySupplier as $supplierId => $products) {
-                $supplier = $this->manager->getRepository(People::class)->find((int) $supplierId);
+            foreach ($groups as $group) {
+                $placeholder = $group['supplier_id'] === null;
+                $supplier = $placeholder
+                    ? $this->placeholderSupplier()
+                    : $this->manager->getRepository(People::class)->find((int) $group['supplier_id']);
                 if (!$supplier instanceof People) {
                     continue;
                 }
-                $order = new Order();
-                $order->setStatus($status);
-                $order->setProvider($supplier);
-                $order->setClient($company);
-                $order->setPayer($company);
-                $order->setOrderType('purchase');
-                $order->setApp('StockAdjustment');
-                $order->setOrderDate(new \DateTime());
-                $order->setAlterDate(new \DateTime());
-                $order->setComments('Pedido de compra automático (estoque abaixo do mínimo)');
-                $order->addOtherInformations(self::AUTO_PURCHASE_KEY, [
-                    'generated_at' => date('c'),
-                    'frequency' => $settings->get('purchaseFrequency'),
-                    'products' => array_map(static fn(array $p): int => (int) $p['product_id'], $products),
-                ]);
-                $total = 0.0;
-                $this->manager->persist($order);
+                $supplierId = (int) $supplier->getId();
+                $existingId = $drafts[$supplierId] ?? null;
+                $order = $existingId ? $this->manager->getRepository(Order::class)->find($existingId) : null;
+                $order = $this->writeDraft($company, $supplier, $order instanceof Order ? $order : null, $group['rows'], $status, $productStatus, $settings, $placeholder, $start, $end);
+                $touched[$supplierId] = true;
 
-                foreach ($products as $product) {
-                    $productEntity = $this->manager->getRepository(Product::class)->find((int) $product['product_id']);
-                    $inventory = $product['own_inventory_id'] ? $this->manager->getRepository(Inventory::class)->find((int) $product['own_inventory_id']) : null;
-                    if (!$productEntity instanceof Product) {
-                        continue;
-                    }
-                    $unitCost = (float) ($product['unit_cost'] ?? 0);
-                    $orderProduct = new OrderProduct();
-                    $orderProduct->setOrder($order);
-                    $orderProduct->setProduct($productEntity);
-                    $orderProduct->setStatus($productStatus);
-                    $orderProduct->setQuantity((float) $product['needed']);
-                    $orderProduct->setPrice($unitCost);
-                    $orderProduct->setTotal($unitCost * $product['needed']);
-                    if ($inventory instanceof Inventory) {
-                        $orderProduct->setInInventory($inventory);
-                    }
-                    $order->addOrderProduct($orderProduct);
-                    $this->manager->persist($orderProduct);
-                    $total += $unitCost * $product['needed'];
-                }
-
-                $order->setPrice(round($total, 2));
-                $this->manager->flush();
-                $created[] = [
+                $units = array_sum(array_map(static fn(array $r): float => (float) $r['needed'], $group['rows']));
+                $result['orders'][] = [
                     'order_id' => (int) $order->getId(),
-                    'supplier_id' => (int) $supplierId,
-                    'items' => count($products),
-                    'total' => round($total, 2),
+                    'action' => $existingId ? 'updated' : 'created',
+                    'supplier_id' => $supplierId,
+                    'supplier_name' => $placeholder ? self::PLACEHOLDER_SUPPLIER_NAME : (string) $group['supplier_name'],
+                    'placeholder_supplier' => $placeholder,
+                    'items' => count($group['rows']),
+                    'units' => $units,
+                    'estimated_items' => count(array_filter($group['rows'], static fn(array $r): bool => (bool) $r['cost_estimated'])),
+                    'items_without_cost' => count(array_filter($group['rows'], static fn(array $r): bool => $r['unit_cost'] === null)),
+                    'total' => round((float) $order->getPrice(), 2),
                 ];
+                if ($placeholder) {
+                    $result['without_supplier'] = array_map(static fn(array $r): array => [
+                        'product_id' => $r['product_id'],
+                        'product_name' => $r['product_name'],
+                        'needed' => $r['needed'],
+                    ], $group['rows']);
+                }
             }
         }
 
-        return [
-            'company' => (int) $company->getId(),
-            'status' => 'pending/' . self::DRAFT_STATUS,
-            'orders' => $created,
-            'without_supplier' => $withoutSupplier,
-        ];
+        foreach ($drafts as $supplierId => $orderId) {
+            if (!isset($touched[$supplierId])) {
+                $this->removeDraft($orderId);
+                $result['removed_drafts'][] = $orderId;
+            }
+        }
+
+        return $result;
+    }
+
+    /** Name of the placeholder supplier of the drafts with products without a supplier (#48). */
+    public const PLACEHOLDER_SUPPLIER_NAME = 'Fornecedor a definir';
+
+    /** @param list<array<string, mixed>> $rows ranked suggestion rows of one supplier group */
+    private function writeDraft(People $company, People $supplier, ?Order $order, array $rows, Status $status, Status $productStatus, AutoManageSettings $settings, bool $placeholder, \DateTimeImmutable $start, \DateTimeImmutable $end): Order
+    {
+        $now = new \DateTime();
+        $estimated = count(array_filter($rows, static fn(array $r): bool => (bool) $r['cost_estimated']));
+        $withoutCost = count(array_filter($rows, static fn(array $r): bool => $r['unit_cost'] === null));
+        $comments = 'Pedido de compra automático (estoque abaixo do mínimo), ordenado por lucro no período e giro.';
+        if ($placeholder) {
+            $comments .= ' Fornecedor a definir: escolha o fornecedor antes de enviar.';
+        }
+        if ($estimated > 0) {
+            $comments .= sprintf(' %d de %d itens com custo ESTIMADO (%% do preço de venda) até chegarem os custos reais.', $estimated, count($rows));
+        }
+        if ($withoutCost > 0) {
+            $comments .= sprintf(' %d itens sem custo.', $withoutCost);
+        }
+
+        if ($order === null) {
+            $order = new Order();
+            $order->setStatus($status);
+            $order->setProvider($supplier);
+            $order->setClient($company);
+            $order->setPayer($company);
+            $order->setOrderType('purchase');
+            $order->setApp('StockAdjustment');
+            $order->setOrderDate($now);
+            $this->manager->persist($order);
+        } else {
+            // Rebuilt in place: the old lines go away without the order listeners (it is still a draft of the routine).
+            $this->connection()->executeStatement('DELETE FROM order_product WHERE order_id = ?', [(int) $order->getId()]);
+            $this->manager->refresh($order);
+        }
+        $order->setAlterDate($now);
+        $order->setComments($comments);
+        $order->addOtherInformations(self::AUTO_PURCHASE_KEY, [
+            'generated_at' => date('c'),
+            'frequency' => $settings->get('purchaseFrequency'),
+            'ranking' => 'total_profit, sold_quantity',
+            'period' => ['from' => $start->format('Y-m-d'), 'to' => $end->format('Y-m-d')],
+            'placeholder_supplier' => $placeholder,
+            'estimated_items' => $estimated,
+            'products' => array_map(static fn(array $r): int => (int) $r['product_id'], $rows),
+        ]);
+
+        $total = 0.0;
+        foreach ($rows as $row) {
+            $productEntity = $this->manager->getRepository(Product::class)->find((int) $row['product_id']);
+            if (!$productEntity instanceof Product) {
+                continue;
+            }
+            $inventory = $row['own_inventory_id'] ? $this->manager->getRepository(Inventory::class)->find((int) $row['own_inventory_id']) : null;
+            $unitCost = round((float) ($row['unit_cost'] ?? 0), 2);
+            $quantity = (float) $row['needed'];
+            $orderProduct = new OrderProduct();
+            $orderProduct->setOrder($order);
+            $orderProduct->setProduct($productEntity);
+            $orderProduct->setStatus($productStatus);
+            $orderProduct->setQuantity($quantity);
+            $orderProduct->setPrice($unitCost);
+            $orderProduct->setTotal(round($unitCost * $quantity, 2));
+            $orderProduct->setComment(match (true) {
+                $row['unit_cost'] === null => 'sem custo',
+                (bool) $row['cost_estimated'] => 'custo estimado',
+                default => 'custo: ' . (string) $row['cost_source'],
+            });
+            if ($inventory instanceof Inventory) {
+                $orderProduct->setInInventory($inventory);
+            }
+            $order->addOrderProduct($orderProduct);
+            $this->manager->persist($orderProduct);
+            $total += round($unitCost * $quantity, 2);
+        }
+
+        $order->setPrice(round($total, 2));
+        $this->manager->flush();
+
+        return $order;
+    }
+
+    /** Open drafts of the routine: supplier (provider) id => newest order id. @return array<int, int> */
+    private function openDrafts(People $company): array
+    {
+        $statusId = $this->draftStatusId();
+        if ($statusId === null) {
+            return [];
+        }
+        $drafts = [];
+        foreach ($this->connection()->fetchAllAssociative(
+            "SELECT id, provider_id FROM orders WHERE client_id = ? AND order_type = 'purchase' AND status_id = ? AND other_informations LIKE ?
+              ORDER BY id DESC",
+            [(int) $company->getId(), $statusId, '%"' . self::AUTO_PURCHASE_KEY . '"%']
+        ) as $row) {
+            $drafts[(int) $row['provider_id']] ??= (int) $row['id'];
+        }
+
+        return $drafts;
+    }
+
+    private function removeDraft(int $orderId): void
+    {
+        $connection = $this->connection();
+        if ((int) $connection->fetchOne('SELECT COUNT(*) FROM order_invoice WHERE order_id = ?', [$orderId]) > 0) {
+            return;
+        }
+        try {
+            $connection->transactional(static function (Connection $connection) use ($orderId): void {
+                $connection->executeStatement('DELETE FROM order_product WHERE order_id = ?', [$orderId]);
+                $connection->executeStatement('DELETE FROM orders WHERE id = ?', [$orderId]);
+            });
+        } catch (\Throwable) {
+            // Referenced elsewhere: keep it (the buyer can cancel it).
+        }
+    }
+
+    /** Placeholder person (company, people_type J) of the drafts without a supplier; never linked to products. */
+    private function placeholderSupplier(): People
+    {
+        $repository = $this->manager->getRepository(People::class);
+        $supplier = $repository->findOneBy(['name' => self::PLACEHOLDER_SUPPLIER_NAME, 'peopleType' => 'J'], ['id' => 'ASC']);
+        if ($supplier instanceof People) {
+            return $supplier;
+        }
+        $connection = $this->connection();
+        $language = $connection->fetchOne("SELECT id FROM language WHERE language = 'pt-br' LIMIT 1");
+        $connection->insert('people', [
+            'name' => self::PLACEHOLDER_SUPPLIER_NAME,
+            'alias' => self::PLACEHOLDER_SUPPLIER_NAME,
+            'people_type' => 'J',
+            'language_id' => $language ?: null,
+            'enable' => 1,
+        ]);
+
+        return $repository->find((int) $connection->lastInsertId());
+    }
+
+    private function draftStatusId(): ?int
+    {
+        $id = $this->connection()->fetchOne(
+            "SELECT id FROM status WHERE real_status = 'pending' AND status = ? AND context = 'order' ORDER BY id LIMIT 1",
+            [self::DRAFT_STATUS]
+        );
+
+        return $id === false || $id === null ? null : (int) $id;
     }
 
     private function draftStatus(): Status
@@ -373,6 +521,8 @@ class ProductAutoManageService
             'revenue' => $product['period_revenue'],
             'price' => $product['price'],
             'unit_cost' => $product['unit_cost'],
+            'cost_source' => $product['cost_source'],
+            'cost_estimated' => $product['cost_estimated'],
             'unit_profit' => $product['unit_cost'] !== null ? round($product['price'] - $product['unit_cost'], 2) : null,
             'total_profit' => Calc::periodProfit($product['period_revenue'], $product['period_units'], $product['unit_cost']),
             'margin_pct' => Calc::marginPct($product['price'], $product['unit_cost']),
@@ -392,7 +542,8 @@ class ProductAutoManageService
         $referenceStart = $now->modify(sprintf('-%d days', $settings->referenceDays()))->setTime(0, 0);
 
         $products = $connection->fetchAllAssociative(
-            'SELECT p.id, p.product, p.description, p.sku, p.price, p.type, p.default_in_inventory_id, pu.product_unit AS unity
+            'SELECT p.id, p.product, p.description, p.sku, p.price, p.type, p.default_in_inventory_id, pu.product_unit AS unity,
+                    p.cost_price, p.cost_estimated, p.cost_source, p.price_floor
              FROM product p LEFT JOIN product_unity pu ON pu.id = p.product_unity_id
              WHERE p.company_id = :company AND p.active = 1 AND p.type NOT IN (:types)',
             ['company' => $companyId, 'types' => self::EXCLUDED_TYPES],
@@ -435,24 +586,31 @@ class ProductAutoManageService
         }
 
         $referenceSales = $this->salesByProduct($companyId, $referenceStart, $now);
+        $marketplaceFees = $this->marketplaceFeeRates($companyId, $now->modify(sprintf('-%d days', (int) $settings->get('feeHistoryDays'))));
         $periodSales = $periodStart && $periodEnd ? $this->salesByProduct($companyId, $periodStart, $periodEnd) : [];
+        // The routine's own open drafts are rebuilt on every run: they are neither an open purchase nor a cost (#48).
+        $ownDraft = ['draft' => $this->draftStatusId() ?? 0, 'auto' => '%"' . self::AUTO_PURCHASE_KEY . '"%'];
         $openPurchases = [];
         foreach ($connection->fetchAllAssociative(
             'SELECT op.product_id, SUM(op.quantity) AS qty FROM order_product op
              INNER JOIN orders o ON o.id = op.order_id INNER JOIN status s ON s.id = o.status_id
              WHERE o.client_id = :company AND o.order_type = :type AND s.real_status IN (:statuses) AND op.order_product_id IS NULL
+               AND NOT (o.status_id = :draft AND o.other_informations LIKE :auto)
              GROUP BY op.product_id',
-            ['company' => $companyId, 'type' => 'purchase', 'statuses' => self::OPEN_PURCHASE_REAL_STATUSES],
+            ['company' => $companyId, 'type' => 'purchase', 'statuses' => self::OPEN_PURCHASE_REAL_STATUSES] + $ownDraft,
             ['statuses' => ArrayParameterType::STRING]
         ) as $row) {
             $openPurchases[(int) $row['product_id']] = (float) $row['qty'];
         }
+        // Last real purchase: estimated bookkeeping purchases (EstimatedPurchase) and own drafts are not real costs.
         $lastPurchaseCost = [];
         foreach ($connection->fetchAllAssociative(
             'SELECT op.product_id, op.price FROM order_product op INNER JOIN orders o ON o.id = op.order_id
              WHERE o.client_id = :company AND o.order_type = :type AND op.price > 0 AND o.order_date >= :since
+               AND (o.app IS NULL OR o.app <> :estimatedApp)
+               AND NOT (o.status_id = :draft AND o.other_informations LIKE :auto)
              ORDER BY o.order_date DESC, op.id DESC',
-            ['company' => $companyId, 'type' => 'purchase', 'since' => $now->modify('-365 days')->format('Y-m-d')]
+            ['company' => $companyId, 'type' => 'purchase', 'since' => $now->modify('-365 days')->format('Y-m-d'), 'estimatedApp' => ProductEstimatedCostService::APP] + $ownDraft
         ) as $row) {
             $lastPurchaseCost[(int) $row['product_id']] ??= (float) $row['price'];
         }
@@ -476,9 +634,20 @@ class ProductAutoManageService
                     break;
                 }
             }
+            $productCost = $product['cost_price'] !== null && (float) $product['cost_price'] > 0 ? (float) $product['cost_price'] : null;
+            $productCostEstimated = (int) ($product['cost_estimated'] ?? 0) === 1;
+            if ($unitCost === null && $productCost !== null && !$productCostEstimated) {
+                $unitCost = $productCost;
+                $costSource = (string) ($product['cost_source'] ?: 'product');
+            }
             if ($unitCost === null && isset($lastPurchaseCost[$productId])) {
                 $unitCost = $lastPurchaseCost[$productId];
                 $costSource = 'last_purchase';
+            }
+            // Estimated cost (share of the sale price) only when there is no real cost at all (#48).
+            if ($unitCost === null && $productCost !== null) {
+                $unitCost = $productCost;
+                $costSource = (string) ($product['cost_source'] ?: 'estimated');
             }
             $leadTime = $supplier && (int) $supplier['lead_time_days'] > 0 ? (int) $supplier['lead_time_days'] : (int) $settings->get('defaultLeadTimeDays');
 
@@ -531,14 +700,31 @@ class ProductAutoManageService
             $ownMaximum = $autoStock ? $stockRange['maximum'] : (int) $ownRow['maximum'];
             $needed = Calc::purchaseNeed($position, $ownMinimum, $ownMaximum, $fullCommitment);
 
+            // Mercado Livre fee: the effective rate of the product from the imported finance (commission by listing
+            // type, fixed fee, shipping paid by the seller, Mercado Pago/financing fees, retained taxes), else the
+            // rate of the whole company, else the configured percentage (#48).
+            if (isset($marketplaceFees['products'][$productId])) {
+                [$mlFeePct, $mlFeeSource] = [$marketplaceFees['products'][$productId], 'finance_product'];
+            } elseif ($marketplaceFees['company'] !== null) {
+                [$mlFeePct, $mlFeeSource] = [$marketplaceFees['company'], 'finance_company'];
+            } else {
+                [$mlFeePct, $mlFeeSource] = [(float) $settings->get('mercadoLivreFeePct'), 'config'];
+            }
+            // Price floor (#48): only while there is no real cost (estimated or unknown cost).
+            $floor = $product['price_floor'] !== null && (float) $product['price_floor'] > 0 ? (float) $product['price_floor'] : null;
+            $floorActive = $settings->priceFloorEnabled() && $floor !== null && ($costSource === null || str_starts_with($costSource, 'estimated'));
+
             $priceRows = [];
             foreach ($rows as $row) {
                 // Mercado Livre fee for stocks that sell there: linked to an ML showcase, or a marketplace (Full) warehouse.
-                $feePct = (int) $row['ml_channel'] > 0 || $row['is_fulfillment']
-                    ? (float) $settings->get('mercadoLivreFeePct')
-                    : (float) $settings->get('feePct');
+                $isMarketplace = (int) $row['ml_channel'] > 0 || $row['is_fulfillment'];
+                $feePct = $isMarketplace ? $mlFeePct : (float) $settings->get('feePct');
                 $row['fee_pct'] = $feePct;
-                $row['price_range'] = Calc::priceRange($unitCost, (float) $settings->get('minMarkupPct'), (float) $settings->get('targetMarkupPct'), $feePct, (float) $settings->get('taxPct'), (float) $sold['max_price'], $price);
+                $row['fee_source'] = $isMarketplace ? $mlFeeSource : 'config';
+                $range = Calc::priceRange($unitCost, (float) $settings->get('minMarkupPct'), (float) $settings->get('targetMarkupPct'), $feePct, (float) $settings->get('taxPct'), (float) $sold['max_price'], $price);
+                $row['price_range_calculated'] = $range;
+                $row['price_range'] = $floorActive ? Calc::applyPriceFloor($range, $floor) : $range;
+                $row['price_floor_active'] = $floorActive;
                 $priceRows[] = $row;
             }
 
@@ -570,6 +756,11 @@ class ProductAutoManageService
                 'lead_time_days' => $leadTime,
                 'unit_cost' => $unitCost,
                 'cost_source' => $costSource,
+                'cost_estimated' => $costSource !== null && str_starts_with($costSource, 'estimated'),
+                'price_floor' => $floor,
+                'price_floor_active' => $floorActive,
+                'ml_fee_pct' => $mlFeePct,
+                'ml_fee_source' => $mlFeeSource,
                 'units_sold' => $sold['qty'],
                 'daily_demand' => $daily,
                 'period_units' => $period['qty'],
@@ -578,6 +769,134 @@ class ProductAutoManageService
         }
 
         return $result;
+    }
+
+    /** Finance categories (created by the marketplace finance import) that are a cost of each sale (#48). */
+    public const SALE_FEE_CATEGORIES = [
+        'Tarifa de venda Mercado Livre',
+        'Tarifa Mercado Pago',
+        'Taxa de parcelamento',
+        'Frete Mercado Envios',
+        'Impostos retidos',
+    ];
+
+    /**
+     * Effective Mercado Livre fee rate (% of the sale) per product and for the whole company, from the finance
+     * entries imported for each sale since $since (canceled sales excluded). Each order's fees are split among its
+     * items by revenue share.
+     *
+     * @return array{products: array<int, float>, company: ?float, orders: int}
+     */
+    public function marketplaceFeeRates(int $companyId, \DateTimeImmutable $since): array
+    {
+        $connection = $this->connection();
+        try {
+            $fees = [];
+            foreach ($connection->fetchAllAssociative(
+                'SELECT o.id AS order_id, SUM(i.price) AS fees
+                   FROM orders o
+                   INNER JOIN status s ON s.id = o.status_id
+                   INNER JOIN order_invoice oi ON oi.order_id = o.id
+                   INNER JOIN invoice i ON i.id = oi.invoice_id
+                   INNER JOIN category c ON c.id = i.category_id
+                  WHERE o.provider_id = :company AND o.order_type = :type AND o.app = :app AND s.real_status IN (:statuses)
+                    AND o.order_date >= :since AND c.name IN (:categories)
+                  GROUP BY o.id',
+                ['company' => $companyId, 'type' => 'sale', 'app' => 'MercadoLivre', 'statuses' => self::SALE_REAL_STATUSES, 'since' => $since->format('Y-m-d H:i:s'), 'categories' => self::SALE_FEE_CATEGORIES],
+                ['statuses' => ArrayParameterType::STRING, 'categories' => ArrayParameterType::STRING]
+            ) as $row) {
+                $fees[(int) $row['order_id']] = (float) $row['fees'];
+            }
+            if ($fees === []) {
+                return ['products' => [], 'company' => null, 'orders' => 0];
+            }
+            $items = $connection->fetchAllAssociative(
+                'SELECT op.order_id, op.product_id, op.total FROM order_product op
+                  WHERE op.order_id IN (:orders) AND op.order_product_id IS NULL AND op.total > 0',
+                ['orders' => array_keys($fees)],
+                ['orders' => ArrayParameterType::INTEGER]
+            );
+        } catch (\Throwable) {
+            return ['products' => [], 'company' => null, 'orders' => 0]; // schema without the finance tables
+        }
+
+        $orderRevenue = [];
+        foreach ($items as $item) {
+            $orderRevenue[(int) $item['order_id']] = ($orderRevenue[(int) $item['order_id']] ?? 0) + (float) $item['total'];
+        }
+        $byProduct = [];
+        $totalFees = 0.0;
+        $totalRevenue = 0.0;
+        foreach ($items as $item) {
+            $orderId = (int) $item['order_id'];
+            $revenue = (float) $item['total'];
+            $share = $orderRevenue[$orderId] > 0 ? $revenue / $orderRevenue[$orderId] : 0;
+            $productId = (int) $item['product_id'];
+            $byProduct[$productId]['fees'] = ($byProduct[$productId]['fees'] ?? 0) + $fees[$orderId] * $share;
+            $byProduct[$productId]['revenue'] = ($byProduct[$productId]['revenue'] ?? 0) + $revenue;
+            $totalFees += $fees[$orderId] * $share;
+            $totalRevenue += $revenue;
+        }
+        $products = [];
+        foreach ($byProduct as $productId => $row) {
+            $rate = Calc::effectiveFeePct($row['fees'], $row['revenue']);
+            if ($rate !== null) {
+                $products[$productId] = $rate;
+            }
+        }
+
+        return ['products' => $products, 'company' => Calc::effectiveFeePct($totalFees, $totalRevenue), 'orders' => count($fees)];
+    }
+
+    /**
+     * Price preview of every product (read only, #48): current price, fees, cost, margin at the current price,
+     * calculated and floored range of the marketplace stock. $assumeFloor: simulate the floor even if the company
+     * has not turned it on yet (with the stored price_floor, else the current price as the floor).
+     */
+    public function pricePreview(People $company, bool $assumeFloor = false): array
+    {
+        $settings = $this->getSettings($company);
+        if ($assumeFloor && !$settings->priceFloorEnabled()) {
+            $settings = new AutoManageSettings(array_merge($settings->toArray(), ['priceFloorEnabled' => 1]));
+        }
+        $taxPct = (float) $settings->get('taxPct');
+        $items = [];
+        foreach ($this->analyze($company, $settings, null, null) as $product) {
+            $row = null;
+            foreach ($product['rows'] as $candidate) {
+                if ((int) $candidate['ml_channel'] > 0 || $candidate['is_fulfillment']) {
+                    $row = $candidate;
+                    break;
+                }
+            }
+            $price = $product['price'];
+            $floor = $product['price_floor'] ?? ($assumeFloor ? $price : null);
+            $calculated = $row['price_range_calculated'] ?? null;
+            $range = $calculated;
+            if ($calculated !== null && $floor !== null && ($product['cost_source'] === null || str_starts_with((string) $product['cost_source'], 'estimated')) && $settings->priceFloorEnabled()) {
+                $range = Calc::applyPriceFloor($calculated, $floor);
+            }
+            $items[] = [
+                'product_id' => $product['product_id'],
+                'sku' => $product['sku'],
+                'product' => $product['product_name'],
+                'price' => $price,
+                'price_floor' => $floor,
+                'fee_pct' => $product['ml_fee_pct'],
+                'fee_source' => $product['ml_fee_source'],
+                'tax_pct' => $taxPct,
+                'unit_cost' => $product['unit_cost'],
+                'cost_source' => $product['cost_source'],
+                'net_margin_pct_at_price' => Calc::netMarginPct($price, $product['unit_cost'], (float) $product['ml_fee_pct'], $taxPct),
+                'calculated_minimum' => $calculated['minimum'] ?? null,
+                'minimum' => $range['minimum'] ?? null,
+                'maximum' => $range['maximum'] ?? null,
+                'marketplace_stock' => $row !== null,
+                'auto_manage_price' => $row !== null && (int) $row['auto_manage_price'] === 1,
+            ];
+        }
+
+        return ['settings' => $settings->toArray(), 'items' => $items];
     }
 
     /**

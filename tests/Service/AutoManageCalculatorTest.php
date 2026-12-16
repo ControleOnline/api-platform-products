@@ -112,4 +112,31 @@ class AutoManageCalculatorTest extends TestCase
         self::assertSame(7, $settings->get('safetyDays'));
         self::assertSame(7, (new AutoManageSettings(['purchaseFrequency' => 'bogus']))->purchaseIntervalDays());
     }
+
+    /** api-platform-products#48 */
+    public function testPriceFloorNeverLetsTheMinimumGoBelowTheSnapshot(): void
+    {
+        self::assertSame(['minimum' => 100.0, 'maximum' => 120.0], Calc::applyPriceFloor(['minimum' => 85.71, 'maximum' => 120.0], 100.0));
+        self::assertSame(['minimum' => 130.0, 'maximum' => 130.0], Calc::applyPriceFloor(['minimum' => 130.0, 'maximum' => 110.0], 100.0));
+        self::assertSame(['minimum' => 109.09, 'maximum' => 145.45], Calc::applyPriceFloor(['minimum' => 109.09, 'maximum' => 145.45], 100.0));
+        self::assertSame(['minimum' => null, 'maximum' => null], Calc::applyPriceFloor(['minimum' => null, 'maximum' => null], 100.0));
+        self::assertSame(['minimum' => 50.0, 'maximum' => 60.0], Calc::applyPriceFloor(['minimum' => 50.0, 'maximum' => 60.0], null));
+    }
+
+    public function testEffectiveFeeAndNetMargin(): void
+    {
+        self::assertSame(35.0, Calc::effectiveFeePct(35, 100));
+        self::assertNull(Calc::effectiveFeePct(10, 0));
+        // price 100, cost 50, fees 55% → loses 5 per sale
+        self::assertSame(-5.0, Calc::netMarginPct(100, 50, 55, 0));
+        self::assertSame(20.0, Calc::netMarginPct(100, 50, 25, 5));
+        self::assertNull(Calc::netMarginPct(100, null, 25, 0));
+    }
+
+    public function testSettingsPriceFloorAndFeeWindow(): void
+    {
+        self::assertFalse((new AutoManageSettings())->priceFloorEnabled());
+        self::assertTrue((new AutoManageSettings(['priceFloorEnabled' => '1']))->priceFloorEnabled());
+        self::assertSame(90, (int) (new AutoManageSettings())->get('feeHistoryDays'));
+    }
 }
