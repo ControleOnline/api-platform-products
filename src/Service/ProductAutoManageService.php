@@ -146,7 +146,7 @@ class ProductAutoManageService
                 }
 
                 $range = $row['price_range'];
-                if ((int) $row['auto_manage_price'] === 1 && $range['minimum'] !== null) {
+                if ($settings->priceEnabled() && (int) $row['auto_manage_price'] === 1 && $range['minimum'] !== null) {
                     if ((float) $row['minimum_price'] !== (float) $range['minimum'] || (float) $row['maximum_price'] !== (float) $range['maximum']) {
                         $summary['price_updated']++;
                         $priceChanged[] = (int) $row['pi_id'];
@@ -170,6 +170,7 @@ class ProductAutoManageService
             $this->dispatcher->dispatch(new ProductInventoryPriceRangeChangedEvent((int) $company->getId(), $priceChanged));
         }
         $summary['price_changed_ids'] = $priceChanged;
+        $summary['price_enabled'] = $settings->priceEnabled();
 
         return $summary;
     }
