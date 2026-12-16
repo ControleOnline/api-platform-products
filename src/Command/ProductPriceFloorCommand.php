@@ -121,13 +121,16 @@ class ProductPriceFloorCommand extends DefaultCommand
                 'avg_increase_pct' => $increases === [] ? 0 : round(array_sum($increases) / count($increases), 1),
                 'max_increase_pct' => $increases === [] ? 0 : round(max($increases), 1),
                 'minimum_below_floor' => count($below),
+                'fee_sources' => array_count_values(array_column($items, 'fee_source')),
+                'flex_cost_configured' => (bool) ($items[0]['flex_cost_configured'] ?? false),
+                'packaging_note' => 'embalagem e frete Flex próprio vazios contam como 0',
                 'settings' => array_intersect_key($preview['settings'], array_flip(['minMarkupPct', 'targetMarkupPct', 'mercadoLivreFeePct', 'taxPct', 'priceEnabled', 'priceFloorEnabled', 'feeHistoryDays'])),
             ], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
-            $output->writeln('id;sku;preco_atual;piso;taxa_efetiva_pct;comissao_pct;taxa_fixa_un;origem_taxa;imposto_pct;custo;origem_custo;margem_liq_no_preco_atual;min_calculado;min;max');
+            $output->writeln('id;sku;preco_atual;piso;taxa_efetiva_pct;comissao_pct;fixo_e_frete_un;origem_taxa;imposto_pct;custo;embalagem;origem_custo;margem_liq_no_preco_atual;min_calculado;min;max');
             foreach ($items as $r) {
                 $output->writeln(implode(';', [
                     $r['product_id'], $r['sku'], self::n($r['price']), self::n($r['price_floor']), self::n($r['effective_fee_pct']), self::n($r['fee_pct']), self::n($r['fixed_fee']), $r['fee_source'],
-                    self::n($r['tax_pct']), self::n($r['unit_cost']), (string) $r['cost_source'], self::n($r['net_margin_pct_at_price'], 1),
+                    self::n($r['tax_pct'] + $r['extra_tax_pct']), self::n($r['unit_cost']), self::n($r['packaging_cost']), (string) $r['cost_source'], self::n($r['net_margin_pct_at_price'], 1),
                     self::n($r['calculated_minimum']), self::n($r['minimum']), self::n($r['maximum']),
                 ]));
             }
