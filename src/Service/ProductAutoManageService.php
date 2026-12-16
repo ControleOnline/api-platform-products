@@ -710,6 +710,15 @@ class ProductAutoManageService
             $mlEffectivePct = null;
             $mlExtraTaxPct = 0.0;
             $listing = Calc::listingFees($listingFees['items'][$productId] ?? null, $listingFees['flex_per_delivery']);
+            // The fees paid in the imported sales win when they are higher than the listing fees at the current price
+            // (e.g. fixed fee or shipping missing in the downloaded data): the price never undercharges.
+            if ($listing !== null && isset($marketplaceFees['products'][$productId])) {
+                $history = $marketplaceFees['products'][$productId];
+                $historySplit = Calc::splitFees($history['fees_per_unit'], $history['average_price'], (float) $settings->get('mercadoLivreFeePct'));
+                if ($price * $historySplit['pct'] / 100 + $historySplit['fixed'] > $price * $listing['pct'] / 100 + $listing['fixed'] + 0.005) {
+                    $listing = null;
+                }
+            }
             if ($listing !== null) {
                 // Fees downloaded from Mercado Livre for the listing (integration#251): commission % + fixed fee +
                 // shipping paid by the seller (own Flex delivery cost for Flex listings) + retained taxes observed.
