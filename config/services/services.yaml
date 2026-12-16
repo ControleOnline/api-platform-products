@@ -5,7 +5,7 @@ services:
         public: true 
     ControleOnline\:
         resource: '../../src/*'
-        exclude: '../../src/{DependencyInjection,Entity,Resource,Migrations,Library,Message,Tests,Kernel.php}'
+        exclude: '../../src/{DependencyInjection,Entity,Event,Resource,Migrations,Library,Message,Tests,Kernel.php}'
     ControleOnline\Repository\:
         resource: '../../src/Repository'
         tags: ['doctrine.repository_service']
@@ -19,4 +19,19 @@ services:
         resource: '../../src/Filter'    
     ControleOnline\Service\Imports\ProductImportService:
         tags:
-            - app.import_processor            
+            - app.import_processor
+    ControleOnline\Service\Imports\EstimatedCostGenerateProcessor:
+        tags:
+            - app.import_processor
+    ControleOnline\Service\Imports\EstimatedCostApplyProcessor:
+        tags:
+            - app.import_processor
+
+    ControleOnline\Listener\ProductCatalogWriteListener:
+        tags:
+            - { name: doctrine.event_listener, event: onFlush }
+
+    ControleOnline\Metadata\ProductCatalogResourceMetadataFactory:
+        decorates: 'api_platform.metadata.resource.metadata_collection_factory'
+        arguments:
+            $inner: '@ControleOnline\Metadata\ProductCatalogResourceMetadataFactory.inner'
