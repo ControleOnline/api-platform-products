@@ -28,7 +28,8 @@ class ProductShowcaseCatalogService
         private ProductCatalogQueryService $catalogQuery,
         private ProductCatalogProjectionService $catalogProjection,
         private ProductCatalogCategoryTreeService $catalogCategoryTree,
-        private ProductPublicCatalogAccessService $catalogAccess
+        private ProductPublicCatalogAccessService $catalogAccess,
+        private ProductStockPolicyService $stockPolicy
     ) {}
 
     public function normalizeIntegrationKey(?string $integrationKey): string
@@ -50,6 +51,12 @@ class ProductShowcaseCatalogService
             $filters['deviceType'] ?? null
         );
 
+        // Stock rules (api-platform-products#75): products without balance that the store does not show.
+        $filters['excludeProductIds'] = $this->stockPolicy->hiddenProductIds(
+            $company,
+            $showcase instanceof ProductShowcase ? $showcase : null
+        );
+
         $page = max(1, (int) ($filters['page'] ?? 1));
         $itemsPerPage = max(1, min(100, (int) ($filters['itemsPerPage'] ?? 50)));
 
@@ -64,7 +71,8 @@ class ProductShowcaseCatalogService
             $members = array_map(
                 fn(ProductShowcaseItem $item): array => $this->buildShowcaseCatalogProduct(
                     $item,
-                    $projection['products'][(int) $item->getProduct()->getId()]
+                    $projection['products'][(int) $item->getProduct()->getId()],
+                    $company
                 ),
                 $items
             );
@@ -86,7 +94,8 @@ class ProductShowcaseCatalogService
         $members = array_map(
             fn(Product $product): array => $this->buildFallbackCatalogProduct(
                 $product,
-                $projection['products'][(int) $product->getId()]
+                $projection['products'][(int) $product->getId()],
+                $company
             ),
             $products
         );
@@ -211,6 +220,55 @@ class ProductShowcaseCatalogService
             + (float) $productInventory->getTransit()
             - (float) $productInventory->getSales()
         );
+    }
+
+    /**
+     * Stock rules of the storefront/menu (api-platform-products#75). Without an explicit rule (store setting
+     * useStock or product use_stock) the legacy showcase-item check applies, as before.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildStockPayload(Product $product, ?Inventory $outInventory, ?ProductShowcase $showcase, People $company): array
+    {
+        $legacy = $outInventory instanceof Inventory ? $this->resolveAvailableStock($product, $outInventory) : null;
+        if (!$this->stockPolicy->hasExplicitStockRule($product, $showcase)) {
+            return ['available' => $legacy] + $this->stockPolicy->evaluate($product, $showcase, $company);
+        }
+
+        $policy = $this->stockPolicy->evaluate($product, $showcase, $company);
+
+        return ['available' => $policy['useStock'] ? $policy['available'] : $legacy] + $policy;
+    }
+
+    /** Cart guard for sale orders: the new stock rules when set, otherwise the legacy showcase check. */
+    public function assertOrderStock(Order $order, Product $product, float $quantity, ?ProductShowcaseItem $showcaseItem, array $item = []): void
+    {
+        $company = $order->getProvider();
+        if (!$company instanceof People || $quantity <= 0) {
+            return;
+        }
+
+        if ($order->getOrderType() === 'sale') {
+            $integrationKey = $this->resolveOrderIntegrationKey($order);
+            $showcase = $showcaseItem instanceof ProductShowcaseItem
+                ? $showcaseItem->getShowcase()
+                : ($integrationKey !== ''
+                    ? $this->resolveShowcase($company, $integrationKey, $item['device'] ?? null, $item['deviceType'] ?? null)
+                    : null);
+
+            if ($this->stockPolicy->hasExplicitStockRule($product, $showcase)) {
+                $this->stockPolicy->assertPurchasable($product, $showcase, $company, $quantity);
+                return;
+            }
+            $flags = $this->stockPolicy->resolveProductFlags($product, $showcase, $company);
+            if ($flags['sellWithoutStock']) {
+                return;
+            }
+        }
+
+        if ($showcaseItem instanceof ProductShowcaseItem) {
+            $this->assertShowcaseItemStock($showcaseItem, $quantity);
+        }
     }
 
     private function resolveOrderIntegrationKey(Order $order): string
@@ -351,7 +409,7 @@ class ProductShowcaseCatalogService
      *
      * @return array<string, mixed>
      */
-    private function buildShowcaseCatalogProduct(ProductShowcaseItem $item, array $productPayload): array
+    private function buildShowcaseCatalogProduct(ProductShowcaseItem $item, array $productPayload, People $company): array
     {
         $product = $item->getProduct();
         $outInventory = $item->getOutInventory() ?: $product->getDefaultOutInventory();
@@ -375,11 +433,7 @@ class ProductShowcaseCatalogService
                     'integrationKey' => $item->getShowcase()->getIntegrationKey(),
                 ],
             ],
-            'stock' => [
-                'available' => $outInventory instanceof Inventory
-                    ? $this->resolveAvailableStock($product, $outInventory)
-                    : null,
-            ],
+            'stock' => $this->buildStockPayload($product, $outInventory, $item->getShowcase(), $company),
         ]);
     }
 
@@ -388,7 +442,7 @@ class ProductShowcaseCatalogService
      *
      * @return array<string, mixed>
      */
-    private function buildFallbackCatalogProduct(Product $product, array $productPayload): array
+    private function buildFallbackCatalogProduct(Product $product, array $productPayload, People $company): array
     {
         $outInventory = $product->getDefaultOutInventory();
 
@@ -399,11 +453,7 @@ class ProductShowcaseCatalogService
                 'inventory' => $outInventory->getInventory(),
             ] : null,
             'showcaseItem' => null,
-            'stock' => [
-                'available' => $outInventory instanceof Inventory
-                    ? $this->resolveAvailableStock($product, $outInventory)
-                    : null,
-            ],
+            'stock' => $this->buildStockPayload($product, $outInventory, null, $company),
         ]);
     }
 }
