@@ -129,6 +129,13 @@ class ProductCatalogQueryService
                 ->setParameter('showcaseProductTypes', array_values($types));
         }
 
+        // Set by the catalog service (api-platform-products#75): products hidden by the stock rules.
+        $excludedIds = array_values(array_filter(array_map('intval', (array) ($filters['excludeProductIds'] ?? []))));
+        if ($excludedIds !== []) {
+            $qb->andWhere(sprintf('%s.id NOT IN (:showcaseExcludedProductIds)', $productAlias))
+                ->setParameter('showcaseExcludedProductIds', $excludedIds);
+        }
+
         $search = trim((string) ($filters['search'] ?? $filters['product'] ?? ''));
         if ($search !== '') {
             $qb->andWhere(sprintf('%s.product LIKE :showcaseProductSearch', $productAlias))

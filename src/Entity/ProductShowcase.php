@@ -132,6 +132,50 @@ class ProductShowcase
         };
     }
 
+    /** Store stock rule kept in settings (api-platform-products#75): uses stock? null = not defined (no stock control). */
+    #[Groups(['product_showcase:read', 'product_showcase:write'])]
+    public function getUseStock(): ?bool
+    {
+        return $this->settingFlag('useStock');
+    }
+
+    public function setUseStock(?bool $useStock): self
+    {
+        return $this->setSettingFlag('useStock', $useStock);
+    }
+
+    /** Store stock rule (api-platform-products#75): show products without stock (grey, no purchase)? null = shows. */
+    #[Groups(['product_showcase:read', 'product_showcase:write'])]
+    public function getShowOutOfStock(): ?bool
+    {
+        return $this->settingFlag('showOutOfStock');
+    }
+
+    public function setShowOutOfStock(?bool $showOutOfStock): self
+    {
+        return $this->setSettingFlag('showOutOfStock', $showOutOfStock);
+    }
+
+    private function settingFlag(string $key): ?bool
+    {
+        $value = ($this->settings ?? [])[$key] ?? null;
+
+        return $value === null || $value === '' ? null : filter_var($value, FILTER_VALIDATE_BOOLEAN);
+    }
+
+    private function setSettingFlag(string $key, ?bool $value): self
+    {
+        $settings = $this->settings ?? [];
+        if ($value === null) {
+            unset($settings[$key]);
+        } else {
+            $settings[$key] = $value;
+        }
+        $this->settings = $settings;
+
+        return $this;
+    }
+
     public function getId(): int
     {
         return $this->id;

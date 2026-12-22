@@ -1,26 +1,21 @@
 {
   "version": "1.0.18",
-  "rc": 1,
-  "branch": "rc/1.0.18-rc.1",
+  "rc": 2,
+  "branch": "rc/1.0.18-rc.2",
   "baseMaster": "aec71de50c266120a13cab702ec19c75f1eba341",
+  "baseStaging": "94cc77e9f5d844a22a2e751061e9ec077b7737e9",
   "baseTag": "v1.0.17",
   "tasks": [
-    72
+    72,
+    75
   ],
   "taskRepository": "ControleOnline/api-platform-products",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "3dc511a1682c1dde3ead4618f1d22107ed2ac828"
+    "ControleOnline/api-platform-products": "af9fcab535d3c1ae563c5a17e67411eef119b01d"
   },
-  "integration": [
-    {
-      "task": 72,
-      "source": "task-72 @d4da076 (cherry-pick -x; PR #73 em dev)",
-      "result": "3dc511a1682c1dde3ead4618f1d22107ed2ac828"
-    }
-  ],
+  "preserves": "rc/1.0.18-rc.1 (staging: api-platform-products#72)",
   "validation": {
-    "rc1": "Política do preço mínimo automático do Mercado Livre (herança empresa/produto, ganhar/empatar/otimizar lucro, fora do catálogo, queima Full), api-platform-products#72. Staging (rc/1.0.17-rc.1, igual à produção) + cherry-pick -x apenas do commit da task; lint-and-unit verde no PR #73. Só regras puras: nada é aplicado no Mercado Livre."
-  },
-  "preserves": "rc/1.0.17-rc.1 (produção v1.0.17)"
+    "rc2": "Sobre o staging (rc/1.0.18-rc.1 preservada, api-platform-products#72) + cherry-pick -x das commits da task-75 (api-platform-products#75, PR #76): regras de estoque da vitrine/cardápio (usar, vender e exibir sem estoque com exceção por produto), saldo vendável sem ML Full, Avise-me quando chegar. Migração Version20261222120000 (3 colunas em product + product_stock_alert)."
+  }
 }
