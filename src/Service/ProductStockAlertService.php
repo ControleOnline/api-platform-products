@@ -23,8 +23,10 @@ use Symfony\Component\Messenger\MessageBusInterface;
  *  2. releaseForProducts(): when stock comes in (ProductStockAlertListener) the rows of that product that are
  *     sellable again go to `open` and are dispatched to Messenger (SendIntegrationMessage).
  *  3. integrate(): called by IntegrationService::executeIntegration() (it resolves
- *     ControleOnline\Service\<QueueName>Service::integrate). Sends the notice (Notification + ProductBackInStockEvent)
- *     and deletes the row.
+ *     ControleOnline\Service\<QueueName>Service::integrate). Sends the e-mail notice through the system's
+ *     App\Service\EmailService (the one used for password recovery), then the Notification and the
+ *     ProductBackInStockEvent, and deletes the row. If the e-mail fails the exception goes up and the row stays:
+ *     IntegrationService::handleRetryableFailure re-queues it (bounded by MAX_RETRIES, then status pending/error).
  */
 class ProductStockAlertService
 {
@@ -38,6 +40,7 @@ class ProductStockAlertService
         private EventDispatcherInterface $dispatcher,
         private StatusService $statusService,
         private MessageBusInterface $bus,
+        private ?\App\Service\EmailService $emailService = null,
     ) {}
 
     /** @return array{email: ?string, phone: ?string} */
@@ -226,6 +229,10 @@ class ProductStockAlertService
         } elseif ($product instanceof Product && $company instanceof People) {
             $peopleId = (int) ($payload['people'] ?? 0);
             $people = $peopleId > 0 ? $this->manager->getRepository(People::class)->find($peopleId) : null;
+
+            // First, so a transport failure leaves the row (and no Notification) for the retry.
+            $this->sendEmail($product, $company, $payload, $people);
+
             if ($people instanceof People) {
                 $this->manager->persist((new Notification())
                     ->setNotification(sprintf('%s voltou ao estoque.', $product->getProduct()))
@@ -250,6 +257,91 @@ class ProductStockAlertService
         // Done (sent, or the product no longer exists): the row is cleaned, as the other ephemeral queues.
         $this->manager->remove($integration);
         $this->manager->flush();
+    }
+
+    /** E-mail of the request, else the logged customer's e-mail; null when there is none. */
+    private function resolveEmail(array $payload, ?People $people): ?string
+    {
+        $candidates = [$payload['email'] ?? null];
+        if ($people instanceof People) {
+            try {
+                $candidates[] = $people->getOneEmail()?->getEmail();
+            } catch (\Throwable) {
+            }
+        }
+        foreach ($candidates as $candidate) {
+            $email = strtolower(trim((string) $candidate));
+            if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                return $email;
+            }
+        }
+
+        return null;
+    }
+
+    /** Store domain of the showcase of the request (or of any active showcase of the company). */
+    private function resolveStoreDomain(People $company, array $payload): ?string
+    {
+        $showcases = [];
+        $showcaseId = (int) ($payload['showcase'] ?? 0);
+        if ($showcaseId > 0) {
+            $showcases[] = $this->manager->getRepository(ProductShowcase::class)->findOneBy(['id' => $showcaseId, 'company' => $company]);
+        }
+        foreach ($this->manager->getRepository(ProductShowcase::class)->findBy(['company' => $company, 'active' => true]) as $showcase) {
+            $showcases[] = $showcase;
+        }
+        foreach ($showcases as $showcase) {
+            $domain = $showcase instanceof ProductShowcase ? trim((string) $showcase->getPeopleDomain()?->getDomain()) : '';
+            if ($domain !== '') {
+                return preg_replace('#^https?://#i', '', rtrim($domain, '/'));
+            }
+        }
+
+        return null;
+    }
+
+    public static function buildEmailSubject(string $productName, string $companyName): string
+    {
+        return sprintf('%s voltou ao estoque - %s', $productName, $companyName);
+    }
+
+    public static function buildEmailBody(?string $customerName, string $productName, string $companyName, ?string $link): string
+    {
+        $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $greeting = trim((string) $customerName) !== '' ? 'Olá, ' . $e(trim((string) $customerName)) . '!' : 'Olá!';
+        $html = '<p>' . $greeting . '</p>'
+            . '<p>Boa notícia: o produto <strong>' . $e($productName) . '</strong>, que você pediu para ser avisado, voltou ao estoque.</p>';
+        if ($link !== null) {
+            $html .= '<p><a href="' . $e($link) . '">Ver o produto na loja</a></p>';
+        }
+
+        return $html . '<p>' . $e($companyName) . '</p>';
+    }
+
+    /**
+     * Sends the "voltou ao estoque" e-mail with the system's EmailService. No e-mail address: nothing to send (the
+     * Notification still goes). Transport failure: the exception propagates so the integration row is retried.
+     */
+    private function sendEmail(Product $product, People $company, array $payload, ?People $people): void
+    {
+        $recipient = $this->resolveEmail($payload, $people);
+        if ($recipient === null) {
+            return;
+        }
+        if (!$this->emailService instanceof \App\Service\EmailService) {
+            throw new \RuntimeException('E-mail service is not available to send the ProductStockAlert notice.');
+        }
+
+        $companyName = trim((string) ($company->getAlias() ?: $company->getName()));
+        $domain = $this->resolveStoreDomain($company, $payload);
+        $link = $domain !== null ? sprintf('https://%s/shop/product/%d', $domain, (int) $product->getId()) : null;
+        $productName = (string) $product->getProduct();
+
+        $this->emailService->sendMessage(
+            $recipient,
+            self::buildEmailSubject($productName, $companyName),
+            self::buildEmailBody($payload['name'] ?? null, $productName, $companyName, $link)
+        );
     }
 
     private function isSellable(array $payload): bool
