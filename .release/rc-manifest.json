@@ -1,9 +1,9 @@
 {
   "version": "1.0.18",
-  "rc": 3,
-  "branch": "rc/1.0.18-rc.3",
+  "rc": 4,
+  "branch": "rc/1.0.18-rc.4",
   "baseMaster": "aec71de50c266120a13cab702ec19c75f1eba341",
-  "baseStaging": "9641e24e488defc85b4426a5e499b9ae292f6d06",
+  "baseStaging": "e82261e2a731193ad75f861c8de071b65d6f144f",
   "baseTag": "v1.0.17",
   "tasks": [
     72,
@@ -12,10 +12,10 @@
   "taskRepository": "ControleOnline/api-platform-products",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "cfe856f3d910458920de6dbf11ca5a297cab9d5e"
+    "ControleOnline/api-platform-products": "1b8e8bf7705e0e9b99126e3e314b9cd1b61036a8"
   },
-  "preserves": "rc/1.0.18-rc.2 (staging: api-platform-products#72 e #75)",
+  "preserves": "rc/1.0.18-rc.3 (staging: api-platform-products#72 e #75)",
   "validation": {
-    "rc3": "Sobre o staging (rc/1.0.18-rc.2 preservada) + cherry-pick -x so da correcao da task-75 (PR #79): Avise-me quando chegar passa a usar a tabela integration + Messenger; remove product_stock_alert (migration Version20261222140000)."
+    "rc4": "Sobre o staging (rc/1.0.18-rc.3 preservada) + cherry-pick -x so da task-75 (PR #81): Avise-me quando chegar envia e-mail pelo App\\Service\\EmailService (retry pelo IntegrationService em falha)."
   }
 }
