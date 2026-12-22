@@ -1,15 +1,26 @@
 {
-  "version": "1.0.17",
+  "version": "1.0.18",
   "rc": 1,
-  "branch": "rc/1.0.17-rc.1",
-  "baseMaster": "aead1afa0a3edac87e503208f0017603a09d4a37",
-  "baseTag": "v1.0.16",
+  "branch": "rc/1.0.18-rc.1",
+  "baseMaster": "aec71de50c266120a13cab702ec19c75f1eba341",
+  "baseTag": "v1.0.17",
   "tasks": [
-    65
+    72
   ],
   "taskRepository": "ControleOnline/api-platform-products",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "3b18f503825c97781be63f57c915ee6cb631314b"
-  }
+    "ControleOnline/api-platform-products": "3dc511a1682c1dde3ead4618f1d22107ed2ac828"
+  },
+  "integration": [
+    {
+      "task": 72,
+      "source": "task-72 @d4da076 (cherry-pick -x; PR #73 em dev)",
+      "result": "3dc511a1682c1dde3ead4618f1d22107ed2ac828"
+    }
+  ],
+  "validation": {
+    "rc1": "Política do preço mínimo automático do Mercado Livre (herança empresa/produto, ganhar/empatar/otimizar lucro, fora do catálogo, queima Full), api-platform-products#72. Staging (rc/1.0.17-rc.1, igual à produção) + cherry-pick -x apenas do commit da task; lint-and-unit verde no PR #73. Só regras puras: nada é aplicado no Mercado Livre."
+  },
+  "preserves": "rc/1.0.17-rc.1 (produção v1.0.17)"
 }
