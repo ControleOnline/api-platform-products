@@ -420,6 +420,39 @@ class Product
         return $this->priceFloorAt;
     }
 
+    public function getUseStock(): ?bool
+    {
+        return $this->useStock === null ? null : (bool) $this->useStock;
+    }
+
+    public function setUseStock(?bool $useStock): self
+    {
+        $this->useStock = $useStock;
+        return $this;
+    }
+
+    public function getSellWithoutStock(): ?bool
+    {
+        return $this->sellWithoutStock === null ? null : (bool) $this->sellWithoutStock;
+    }
+
+    public function setSellWithoutStock(?bool $sellWithoutStock): self
+    {
+        $this->sellWithoutStock = $sellWithoutStock;
+        return $this;
+    }
+
+    public function getShowOutOfStock(): ?bool
+    {
+        return $this->showOutOfStock === null ? null : (bool) $this->showOutOfStock;
+    }
+
+    public function setShowOutOfStock(?bool $showOutOfStock): self
+    {
+        $this->showOutOfStock = $showOutOfStock;
+        return $this;
+    }
+
     /**
      * Current unit cost: cost price of the preferred supplier (lowest priority, then cheapest)
      * (api-platform-products#27), else the product cost (real or estimated, api-platform-products#48).

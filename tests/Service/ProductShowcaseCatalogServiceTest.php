@@ -14,6 +14,7 @@ use ControleOnline\Service\ProductCatalogCategoryTreeService;
 use ControleOnline\Service\ProductCatalogProjectionService;
 use ControleOnline\Service\ProductCatalogQueryService;
 use ControleOnline\Service\ProductShowcaseCatalogService;
+use ControleOnline\Service\ProductStockPolicyService;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\TestCase;
@@ -252,7 +253,8 @@ class ProductShowcaseCatalogServiceTest extends TestCase
             $query,
             $projection,
             $categoryTree ?? $this->createMock(ProductCatalogCategoryTreeService::class),
-            $catalogAccess ?? $this->createMock(ProductPublicCatalogAccessService::class)
+            $catalogAccess ?? $this->createMock(ProductPublicCatalogAccessService::class),
+            $this->createMock(ProductStockPolicyService::class)
         );
     }
 
