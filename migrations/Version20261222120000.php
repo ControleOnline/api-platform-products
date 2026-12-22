@@ -8,8 +8,8 @@ use ControleOnline\Migration\TenantAwareMigration;
 use Doctrine\DBAL\Schema\Schema;
 
 /**
- * Stock rules (api-platform-products#75): per-product exceptions (NULL = inherit from store/company) and the
- * "Avise-me quando chegar" list (product_stock_alert).
+ * Stock rules (api-platform-products#75): per-product exceptions (NULL = inherit from store/company).
+ * "Avise-me quando chegar" uses the `integration` table (no table of its own).
  */
 final class Version20261222120000 extends TenantAwareMigration
 {
@@ -21,7 +21,7 @@ final class Version20261222120000 extends TenantAwareMigration
 
     public function getDescription(): string
     {
-        return 'product: use_stock, sell_without_stock, show_out_of_stock; product_stock_alert';
+        return 'product: use_stock, sell_without_stock, show_out_of_stock';
     }
 
     public function up(Schema $schema): void
@@ -33,27 +33,10 @@ final class Version20261222120000 extends TenantAwareMigration
                 }
             }
         }
-
-        $this->addSql('CREATE TABLE IF NOT EXISTS `product_stock_alert` (
-  `id` INT AUTO_INCREMENT NOT NULL,
-  `company_id` INT NOT NULL,
-  `product_id` INT NOT NULL,
-  `showcase_id` INT DEFAULT NULL,
-  `people_id` INT DEFAULT NULL,
-  `name` VARCHAR(120) DEFAULT NULL,
-  `email` VARCHAR(190) DEFAULT NULL,
-  `phone` VARCHAR(40) DEFAULT NULL,
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `notified_at` DATETIME DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  KEY `product_stock_alert_pending` (`product_id`, `notified_at`),
-  KEY `product_stock_alert_company` (`company_id`)
-) DEFAULT CHARACTER SET utf8mb4 COLLATE `utf8mb4_unicode_ci` ENGINE = InnoDB');
     }
 
     public function down(Schema $schema): void
     {
-        $this->addSql('DROP TABLE IF EXISTS `product_stock_alert`');
         if (!$this->tableExists('product')) {
             return;
         }
