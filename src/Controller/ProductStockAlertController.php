@@ -5,6 +5,7 @@ namespace ControleOnline\Controller;
 use ControleOnline\Entity\People;
 use ControleOnline\Entity\Product;
 use ControleOnline\Entity\ProductShowcase;
+use ControleOnline\Entity\User;
 use ControleOnline\Service\ProductPublicCatalogAccessService;
 use ControleOnline\Service\ProductStockAlertService;
 use ControleOnline\Service\ProductStockPolicyService;
@@ -18,7 +19,7 @@ use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInt
 use Symfony\Component\Security\Core\Exception\AccessDeniedException;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
-/** "Avise-me quando chegar" of the public storefront (api-platform-products#75). */
+/** "Avise-me quando chegar" of the public storefront (api-platform-products#75): the request is an `integration` row. */
 class ProductStockAlertController extends AbstractController
 {
     public function __construct(
@@ -63,6 +64,7 @@ class ProductStockAlertController extends AbstractController
 
         $user = $this->tokenStorage->getToken()?->getUser();
         $people = is_object($user) && method_exists($user, 'getPeople') ? $user->getPeople() : null;
+        $account = $user instanceof User ? $user : null;
 
         try {
             $alert = $this->alerts->subscribe(
@@ -71,12 +73,13 @@ class ProductStockAlertController extends AbstractController
                 $people instanceof People ? $people : null,
                 isset($payload['name']) ? (string) $payload['name'] : null,
                 isset($payload['email']) ? (string) $payload['email'] : null,
-                isset($payload['phone']) ? (string) $payload['phone'] : null
+                isset($payload['phone']) ? (string) $payload['phone'] : null,
+                $account
             );
         } catch (\InvalidArgumentException $e) {
             return new JsonResponse(['error' => $e->getMessage()], Response::HTTP_BAD_REQUEST);
         }
 
-        return new JsonResponse(['id' => $alert->getId(), 'status' => 'pending'], Response::HTTP_CREATED);
+        return new JsonResponse(['id' => $alert->getId(), 'status' => 'waiting'], Response::HTTP_CREATED);
     }
 }
