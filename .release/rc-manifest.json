@@ -1,9 +1,9 @@
 {
   "version": "1.0.18",
-  "rc": 2,
-  "branch": "rc/1.0.18-rc.2",
+  "rc": 3,
+  "branch": "rc/1.0.18-rc.3",
   "baseMaster": "aec71de50c266120a13cab702ec19c75f1eba341",
-  "baseStaging": "94cc77e9f5d844a22a2e751061e9ec077b7737e9",
+  "baseStaging": "9641e24e488defc85b4426a5e499b9ae292f6d06",
   "baseTag": "v1.0.17",
   "tasks": [
     72,
@@ -12,10 +12,10 @@
   "taskRepository": "ControleOnline/api-platform-products",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "af9fcab535d3c1ae563c5a17e67411eef119b01d"
+    "ControleOnline/api-platform-products": "cfe856f3d910458920de6dbf11ca5a297cab9d5e"
   },
-  "preserves": "rc/1.0.18-rc.1 (staging: api-platform-products#72)",
+  "preserves": "rc/1.0.18-rc.2 (staging: api-platform-products#72 e #75)",
   "validation": {
-    "rc2": "Sobre o staging (rc/1.0.18-rc.1 preservada, api-platform-products#72) + cherry-pick -x das commits da task-75 (api-platform-products#75, PR #76): regras de estoque da vitrine/cardápio (usar, vender e exibir sem estoque com exceção por produto), saldo vendável sem ML Full, Avise-me quando chegar. Migração Version20261222120000 (3 colunas em product + product_stock_alert)."
+    "rc3": "Sobre o staging (rc/1.0.18-rc.2 preservada) + cherry-pick -x so da correcao da task-75 (PR #79): Avise-me quando chegar passa a usar a tabela integration + Messenger; remove product_stock_alert (migration Version20261222140000)."
   }
 }

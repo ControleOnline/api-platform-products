@@ -31,6 +31,12 @@ services:
         tags:
             - { name: doctrine.event_listener, event: onFlush }
 
+    # "Avise-me quando chegar" (#75): stock in -> waiting integration rows go to Messenger
+    ControleOnline\Listener\ProductStockAlertListener:
+        tags:
+            - { name: doctrine.event_listener, event: onFlush }
+            - { name: doctrine.event_listener, event: postFlush }
+
     ControleOnline\Metadata\ProductCatalogResourceMetadataFactory:
         decorates: 'api_platform.metadata.resource.metadata_collection_factory'
         arguments:
