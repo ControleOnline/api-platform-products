@@ -3,6 +3,7 @@
 namespace ControleOnline\Service;
 
 use ControleOnline\Entity\People;
+use ControleOnline\Service\Inventory\InventoryCountersService;
 
 /**
  * Maintenance routine "products_auto_manage" (api-platform-products#27): enable it and give it a cron in the
@@ -19,6 +20,8 @@ class ProductAutoManageRoutine implements MaintenanceRoutineInterface
     public function __construct(
         private ProductAutoManageService $autoManageService,
         private ProductCostEstimateService $costEstimateService,
+        private ?InventoryCountersService $counters = null,
+        private ?ProductEstimatedCostService $estimatedPurchases = null,
     ) {}
 
     public function key(): string
@@ -51,8 +54,18 @@ class ProductAutoManageRoutine implements MaintenanceRoutineInterface
     public function runCompany(People $company, bool $forcePurchase = false, bool $dispatchPrices = true): array
     {
         try {
+            $companyId = (int) $company->getId();
+            // Order counters first (#84): the purchase need reads the open purchases and transfers.
+            $counters = $this->counters?->refresh($companyId);
+            if (is_array($counters)) {
+                unset($counters['changes']);
+            }
+
             return [
-                'cost_estimate' => $this->costEstimateService->refresh((int) $company->getId()),
+                'counters' => $counters,
+                // Estimated bookkeeping purchases (cost = % of the sale) follow the new sales every day (#84).
+                'estimated_purchases' => $this->estimatedPurchases?->refreshIfGenerated($companyId),
+                'cost_estimate' => $this->costEstimateService->refresh($companyId),
                 'recalculate' => $this->autoManageService->recalculate($company, $dispatchPrices),
                 'purchase_orders' => $this->autoManageService->generatePurchaseOrders($company, $forcePurchase),
             ];
