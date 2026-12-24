@@ -45,6 +45,23 @@ class ProductAutoManageController extends AbstractController
         ));
     }
 
+    /** Screen "Sugestão do Full" (api-platform-products#84): what to send from the own stock to the Full. */
+    #[Route('/products/auto-manage/full-suggestion', name: 'products_auto_manage_full_suggestion', methods: ['GET'])]
+    #[IsGranted('ROLE_HUMAN')]
+    public function fullSuggestion(Request $request): JsonResponse
+    {
+        $company = $this->resolveCompany($request);
+        if (!$company instanceof People) {
+            return new JsonResponse(['error' => 'Empresa não encontrada'], Response::HTTP_NOT_FOUND);
+        }
+        $this->catalogAccess->assertReadCompany($company);
+
+        return new JsonResponse($this->autoManageService->getFullSuggestion(
+            $company,
+            !filter_var($request->query->get('all', false), FILTER_VALIDATE_BOOLEAN),
+        ));
+    }
+
     #[Route('/products/auto-manage/recalculate', name: 'products_auto_manage_recalculate', methods: ['POST'])]
     #[IsGranted('ROLE_HUMAN')]
     public function recalculate(Request $request): JsonResponse

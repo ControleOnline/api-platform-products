@@ -1,21 +1,20 @@
 {
-  "version": "1.0.18",
-  "rc": 4,
-  "branch": "rc/1.0.18-rc.4",
-  "baseMaster": "aec71de50c266120a13cab702ec19c75f1eba341",
-  "baseStaging": "e82261e2a731193ad75f861c8de071b65d6f144f",
-  "baseTag": "v1.0.17",
+  "version": "1.0.19",
+  "rc": 1,
+  "branch": "rc/1.0.19-rc.1",
+  "baseMaster": "f33c38b2f6ee91c058c5f326b145d85b8ec0442f",
+  "baseStaging": "371b0e281a0a3d632bf776c0838decbf3adf3c5c",
+  "baseTag": "v1.0.18",
   "tasks": [
-    72,
-    75
+    84
   ],
   "taskRepository": "ControleOnline/api-platform-products",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "1b8e8bf7705e0e9b99126e3e314b9cd1b61036a8"
+    "ControleOnline/api-platform-products": "8883e3ac529f72dda1480d68864804fa0a3fc739"
   },
-  "preserves": "rc/1.0.18-rc.3 (staging: api-platform-products#72 e #75)",
+  "preserves": "v1.0.18 (master = staging rc/1.0.18-rc.4)",
   "validation": {
-    "rc4": "Sobre o staging (rc/1.0.18-rc.3 preservada) + cherry-pick -x so da task-75 (PR #81): Avise-me quando chegar envia e-mail pelo App\\Service\\EmailService (retry pelo IntegrationService em falha)."
+    "rc1": "Sobre o master v1.0.18 + cherry-pick -x apenas da task-84 (PR #85): contadores sales/purchases/transit pela aplicação (serviço, comando products:inventory:counters, listener onFlush/postFlush), mín/máx do Full, compras estimadas diárias na rotina, GET /products/auto-manage/full-suggestion. InventoryCountersServiceTest 3/3; lint-and-unit verde."
   }
 }
