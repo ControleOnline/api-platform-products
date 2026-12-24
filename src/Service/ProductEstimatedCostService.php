@@ -128,6 +128,24 @@ class ProductEstimatedCostService
     }
 
     /**
+     * Daily rebuild of the estimated purchases (#84), only for companies that already generated them once
+     * (config "estimated-purchase" with generated_at): same percentage and sales channel as last time. The current
+     * month order follows the new sales; months stay the same orders.
+     *
+     * @return array{months: int, total_cost: float, products: int}|null null when never generated
+     */
+    public function refreshIfGenerated(int $companyId): ?array
+    {
+        $settings = $this->settings($companyId);
+        if (empty($settings['generated_at'])) {
+            return null;
+        }
+        $summary = $this->generate($companyId);
+
+        return ['months' => count($summary['months']), 'total_cost' => $summary['total_cost'], 'products' => $summary['products']];
+    }
+
+    /**
      * Applies real unit costs. $rows: list of [identifier, cost] where identifier is the product SKU, the product id,
      * the Mercado Livre listing id (MLB...) or the seller SKU of the listing. Rebuilds the estimated purchases with
      * the real cost of the matched products.
