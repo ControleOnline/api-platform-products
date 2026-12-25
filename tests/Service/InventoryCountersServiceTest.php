@@ -41,7 +41,7 @@ class InventoryCountersServiceTest extends TestCase
     public function testManualDraftWithNullInformationsStaysInPurchases(): void
     {
         $sqls = [];
-        $connection = $this->createMock(Connection::class);
+        $connection = $this->createStub(Connection::class);
         $connection->method('fetchAllAssociative')->willReturnCallback(
             static function (string $sql) use (&$sqls): array {
                 $sqls[] = $sql;
@@ -86,7 +86,7 @@ class InventoryCountersServiceTest extends TestCase
 
     private function connection(array $sales, array $purchases, array $transit, array $current, array &$statements): Connection
     {
-        $connection = $this->createMock(Connection::class);
+        $connection = $this->createStub(Connection::class);
         $connection->method('fetchAllAssociative')->willReturnCallback(
             static function (string $sql) use ($sales, $purchases, $transit, $current): array {
                 return match (true) {
