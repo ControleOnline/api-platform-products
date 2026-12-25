@@ -38,6 +38,24 @@ class InventoryCountersServiceTest extends TestCase
         self::assertSame(['inventory_id' => 18, 'product_id' => 9, 'sales' => 0.0, 'purchases' => 5.0, 'transit' => 0.0], $statements[2][1]);
     }
 
+    public function testManualDraftWithNullInformationsStaysInPurchases(): void
+    {
+        $sqls = [];
+        $connection = $this->createStub(Connection::class);
+        $connection->method('fetchAllAssociative')->willReturnCallback(
+            static function (string $sql) use (&$sqls): array {
+                $sqls[] = $sql;
+
+                return [];
+            }
+        );
+
+        (new InventoryCountersService($this->manager($connection)))->refresh(1, true);
+
+        $purchase = current(array_filter($sqls, static fn(string $sql): bool => str_contains($sql, "order_type = 'purchase'")));
+        self::assertStringContainsString("COALESCE(o.other_informations, '') LIKE :auto", $purchase);
+    }
+
     public function testDryRunWritesNothing(): void
     {
         $statements = [];
@@ -68,7 +86,7 @@ class InventoryCountersServiceTest extends TestCase
 
     private function connection(array $sales, array $purchases, array $transit, array $current, array &$statements): Connection
     {
-        $connection = $this->createMock(Connection::class);
+        $connection = $this->createStub(Connection::class);
         $connection->method('fetchAllAssociative')->willReturnCallback(
             static function (string $sql) use ($sales, $purchases, $transit, $current): array {
                 return match (true) {

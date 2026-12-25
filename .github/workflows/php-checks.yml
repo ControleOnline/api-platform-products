@@ -25,7 +25,8 @@ jobs:
         run: |
           set -e
           composer init --no-interaction --name tmp/ci --autoload=src/ >/dev/null 2>&1 || true
-          composer require --dev --no-interaction --no-progress phpunit/phpunit:^12 >/dev/null
+          # doctrine/dbal + doctrine/orm: InventoryCountersServiceTest mocks Connection/EntityManagerInterface (#84)
+          composer require --dev --no-interaction --no-progress phpunit/phpunit:^12 doctrine/dbal:^4 doctrine/orm:^3 >/dev/null
           cat > /tmp/autoload.php <<'PHP'
           <?php
           require getcwd() . '/vendor/autoload.php';
@@ -42,3 +43,5 @@ jobs:
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/AutoManageCalculatorTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/CostEstimatePlannerTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/InventoryMergePlannerTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/InventoryCountersServiceTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/FullSuggestionPlannerTest.php
