@@ -11,13 +11,14 @@
   "taskRepository": "ControleOnline/api-platform-products",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": {
-      "3debac8": "QA rework (PR #89)",
-      "3ba465c": "PHPUnit 12 stubs (PR #89)"
-    }
+    "ControleOnline/api-platform-products": "3ba465c917d6ee4b96dc69be7c0b732a5d3b86d0"
   },
   "preserves": "v1.0.19 (master tree == staging tree, rc/1.0.19-rc.1)",
   "validation": {
     "rc1": "Sobre o master v1.0.19 + cherry-pick -x apenas dos commits de retrabalho da #84 (PR #89: 3debac8, 3ba465c). FullSuggestionPlanner/SalesByStockReader extraidos, testes no CI. QA aceito em 3ba465c, Security aceito no delta f33c38b..3ba465c."
-  }
+  },
+  "picked": [
+    "3debac8 (QA rework, PR #89)",
+    "3ba465c (PHPUnit 12 stubs, PR #89)"
+  ]
 }
