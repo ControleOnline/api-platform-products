@@ -1,15 +1,20 @@
 {
-  "version": "1.0.17",
+  "version": "1.0.19",
   "rc": 1,
-  "branch": "rc/1.0.17-rc.1",
-  "baseMaster": "aead1afa0a3edac87e503208f0017603a09d4a37",
-  "baseTag": "v1.0.16",
+  "branch": "rc/1.0.19-rc.1",
+  "baseMaster": "f33c38b2f6ee91c058c5f326b145d85b8ec0442f",
+  "baseStaging": "371b0e281a0a3d632bf776c0838decbf3adf3c5c",
+  "baseTag": "v1.0.18",
   "tasks": [
-    65
+    84
   ],
   "taskRepository": "ControleOnline/api-platform-products",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "3b18f503825c97781be63f57c915ee6cb631314b"
+    "ControleOnline/api-platform-products": "8883e3ac529f72dda1480d68864804fa0a3fc739"
+  },
+  "preserves": "v1.0.18 (master = staging rc/1.0.18-rc.4)",
+  "validation": {
+    "rc1": "Sobre o master v1.0.18 + cherry-pick -x apenas da task-84 (PR #85): contadores sales/purchases/transit pela aplicação (serviço, comando products:inventory:counters, listener onFlush/postFlush), mín/máx do Full, compras estimadas diárias na rotina, GET /products/auto-manage/full-suggestion. InventoryCountersServiceTest 3/3; lint-and-unit verde."
   }
 }
