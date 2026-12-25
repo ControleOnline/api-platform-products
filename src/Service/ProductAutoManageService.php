@@ -228,6 +228,8 @@ class ProductAutoManageService
             'items' => $items,
             'groups' => $groups,
             'settings' => $settings->toArray(),
+            // Open drafts of the routine, for the "Atualizar pedido N (rascunho)" action (#90).
+            'drafts' => array_values(array_unique(array_values($this->openDrafts($company)))),
         ];
     }
 
