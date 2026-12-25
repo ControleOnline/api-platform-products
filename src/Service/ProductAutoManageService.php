@@ -11,6 +11,8 @@ use ControleOnline\Entity\Status;
 use ControleOnline\Event\ProductInventoryPriceRangeChangedEvent;
 use ControleOnline\Service\AutoManage\AutoManageCalculator as Calc;
 use ControleOnline\Service\AutoManage\AutoManageSettings;
+use ControleOnline\Service\AutoManage\FullSuggestionPlanner as FullRange;
+use ControleOnline\Service\AutoManage\SalesByStockReader;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
@@ -38,6 +40,7 @@ class ProductAutoManageService
         private ConfigService $configService,
         private StatusService $statusService,
         private ?EventDispatcherInterface $dispatcher = null,
+        private ?SalesByStockReader $salesByStock = null,
     ) {}
 
     public function getSettings(People $company): AutoManageSettings
@@ -151,15 +154,14 @@ class ProductAutoManageService
                     $log['stock_applied'] = true;
                 }
 
-                if (!$isOwnPrimary && !empty($row['is_fulfillment']) && isset($row['full_range']) && (int) ($row['auto_manage_stock'] ?? 0) === 1) {
-                    if ((int) $row['minimum'] !== $row['full_range']['minimum'] || (int) $row['maximum'] !== $row['full_range']['maximum']) {
+                if (($fullWrite = FullRange::rangeWrite($row, $isOwnPrimary)) !== null) {
+                    // Minimum/maximum of the Full from its own sales (#84).
+                    if ($fullWrite['changed']) {
                         $summary['stock_updated']++;
                         $summary['full_stock_updated'] = ($summary['full_stock_updated'] ?? 0) + 1;
                     }
-                    $set[] = 'minimum = :minimum';
-                    $set[] = 'maximum = :maximum';
-                    $params['minimum'] = $row['full_range']['minimum'];
-                    $params['maximum'] = $row['full_range']['maximum'];
+                    array_push($set, ...$fullWrite['set']);
+                    $params = $fullWrite['params'] + $params;
                     $log['stock_suggestion'] = $row['full_range'];
                     $log['full_units_sold'] = $row['full_units_sold'];
                     $log['stock_applied'] = true;
@@ -231,80 +233,12 @@ class ProductAutoManageService
         ];
     }
 
-    /**
-     * What to send to the Full (#84, screen "Sugestão do Full"): per product with a Full stock, the Mercado Livre
-     * replenishment suggestion, the share the company allows (restock_limit_pct, default fullRestockPct, and the
-     * per-product cap), the Full stock (ERP and what Mercado Livre reports), the Full minimum/maximum and the own
-     * stock that can supply it. "to_send" never goes beyond the own available stock. Ranked by units to send, then by
-     * units sold from the Full in the reference window.
-     *
-     * @return array{items: list<array<string, mixed>>, totals: array<string, mixed>, settings: array<string, mixed>}
-     */
+    /** Screen "Sugestão do Full" (#84); rules in FullSuggestionPlanner. */
     public function getFullSuggestion(People $company, bool $onlyToSend = true): array
     {
         $settings = $this->getSettings($company);
-        $analysis = $this->analyze($company, $settings, null, null);
-        $items = [];
-        foreach ($analysis as $product) {
-            $ownAvailable = 0.0;
-            foreach ($product['rows'] as $row) {
-                if (empty($row['is_fulfillment']) && ($row['inventory_type'] ?? '') !== 'damaged') {
-                    $ownAvailable += (float) ($row['available'] ?? 0);
-                }
-            }
-            foreach ($product['rows'] as $row) {
-                if (empty($row['is_fulfillment'])) {
-                    continue;
-                }
-                $limit = $row['restock_limit_pct'] !== null ? (float) $row['restock_limit_pct'] : (float) $settings->get('fullRestockPct');
-                $cap = $row['restock_max_quantity'] !== null ? (int) $row['restock_max_quantity'] : null;
-                $suggestion = $row['restock_suggestion'] !== null ? (float) $row['restock_suggestion'] : null;
-                $commitment = Calc::fullCommitment($suggestion, $limit, $cap !== null ? (float) $cap : null);
-                $toSend = (int) max(0, min($commitment, floor(max(0.0, $ownAvailable))));
-                if ($onlyToSend && $commitment <= 0) {
-                    continue;
-                }
-                $items[] = [
-                    'product_id' => $product['product_id'],
-                    'product_name' => $product['product_name'],
-                    'sku' => $product['sku'],
-                    'unity' => $product['unity'],
-                    'price' => $product['price'],
-                    'full_inventory_id' => (int) $row['inventory_id'],
-                    'full_product_inventory_id' => (int) $row['pi_id'],
-                    'full_available' => (float) $row['available'],
-                    'full_external_stock' => $row['external_stock'] !== null ? (float) $row['external_stock'] : null,
-                    'full_minimum' => (int) ($row['full_range']['minimum'] ?? $row['minimum']),
-                    'full_maximum' => (int) ($row['full_range']['maximum'] ?? $row['maximum']),
-                    'full_units_sold' => (float) ($row['full_units_sold'] ?? 0),
-                    'full_daily_demand' => round((float) ($row['full_daily_demand'] ?? 0), 4),
-                    'ml_suggestion' => $suggestion,
-                    'limit_pct' => $limit,
-                    'cap' => $cap,
-                    'commitment' => $commitment,
-                    'own_inventory_id' => $product['own_inventory_id'],
-                    'own_available' => $ownAvailable,
-                    'to_send' => $toSend,
-                    'missing' => max(0, $commitment - $toSend),
-                    'auto_manage_stock' => (int) ($row['auto_manage_stock'] ?? 1) === 1,
-                    'unit_cost' => $product['unit_cost'],
-                    'cost_estimated' => $product['cost_estimated'],
-                ];
-            }
-        }
-        usort($items, static fn(array $a, array $b): int => [$b['to_send'], $b['commitment'], $b['full_units_sold']] <=> [$a['to_send'], $a['commitment'], $a['full_units_sold']]);
 
-        return [
-            'items' => $items,
-            'totals' => [
-                'products' => count($items),
-                'ml_suggestion' => array_sum(array_map(static fn(array $i): float => (float) ($i['ml_suggestion'] ?? 0), $items)),
-                'commitment' => array_sum(array_column($items, 'commitment')),
-                'to_send' => array_sum(array_column($items, 'to_send')),
-                'missing' => array_sum(array_column($items, 'missing')),
-            ],
-            'settings' => ['full_restock_pct' => (float) $settings->get('fullRestockPct'), 'reference_days' => $settings->referenceDays()],
-        ];
+        return FullRange::build($this->analyze($company, $settings, null, null), (float) $settings->get('fullRestockPct'), $settings->referenceDays(), $onlyToSend);
     }
 
     /** Due when no automatic purchase order was created in the configured interval. */
@@ -678,7 +612,7 @@ class ProductAutoManageService
 
         $referenceSales = $this->salesByProduct($companyId, $referenceStart, $now);
         // Sales that left each stock (out_inventory): the Full range uses only the sales shipped from the Full (#84).
-        $referenceSalesByStock = $this->salesByProductAndStock($companyId, $referenceStart, $now);
+        $referenceSalesByStock = ($this->salesByStock ??= new SalesByStockReader($this->manager))->read($companyId, $referenceStart, $now);
         $marketplaceFees = $this->marketplaceFeeRates($companyId, $now->modify(sprintf('-%d days', (int) $settings->get('feeHistoryDays'))));
         $listingFees = $this->listingFeeConfigs($company);
         $periodSales = $periodStart && $periodEnd ? $this->salesByProduct($companyId, $periodStart, $periodEnd) : [];
@@ -849,18 +783,18 @@ class ProductAutoManageService
                 $row['price_range'] = $floorActive ? Calc::applyPriceFloor($range, $floor) : $range;
                 $row['price_floor_active'] = $floorActive;
                 if ($row['is_fulfillment']) {
-                    // Minimum/maximum of the Full (#84): same formula as the own stock, over the sales shipped from
-                    // this Full warehouse; the per-product cap (restock_max_quantity) still limits it.
-                    $fullSold = (float) ($referenceSalesByStock[$productId][(int) $row['inventory_id']] ?? 0.0);
-                    $fullDaily = Calc::dailyDemand($fullSold, $settings->referenceDays());
-                    $fullRange = Calc::stockRange($fullDaily, $leadTime, (float) $settings->get('safetyDays'), (float) $settings->get('cycleDays'));
-                    if ($row['restock_max_quantity'] !== null && (int) $row['restock_max_quantity'] > 0) {
-                        $cap = (int) $row['restock_max_quantity'];
-                        $fullRange = ['minimum' => min($fullRange['minimum'], $cap), 'maximum' => min($fullRange['maximum'], $cap)];
-                    }
-                    $row['full_units_sold'] = $fullSold;
-                    $row['full_daily_demand'] = $fullDaily;
-                    $row['full_range'] = $fullRange;
+                    // Minimum/maximum of the Full over the sales shipped from this Full warehouse (#84).
+                    $full = FullRange::fullRange(
+                        (float) ($referenceSalesByStock[$productId][(int) $row['inventory_id']] ?? 0.0),
+                        $settings->referenceDays(),
+                        $leadTime,
+                        (float) $settings->get('safetyDays'),
+                        (float) $settings->get('cycleDays'),
+                        $row['restock_max_quantity'] !== null ? (int) $row['restock_max_quantity'] : null,
+                    );
+                    $row['full_units_sold'] = $full['units_sold'];
+                    $row['full_daily_demand'] = $full['daily_demand'];
+                    $row['full_range'] = $full['range'];
                 }
                 $priceRows[] = $row;
             }
@@ -1103,33 +1037,6 @@ class ProductAutoManageService
      *
      * @return array<int, array{qty: float, revenue: float, max_price: float}>
      */
-    /** @return array<int, array<int, float>> product id => stock (out_inventory) id => units sold */
-    private function salesByProductAndStock(int $companyId, \DateTimeImmutable $start, \DateTimeImmutable $end): array
-    {
-        $sales = [];
-        foreach ($this->connection()->fetchAllAssociative(
-            'SELECT op.product_id, op.out_inventory_id, SUM(op.quantity) AS qty
-             FROM order_product op
-             INNER JOIN orders o ON o.id = op.order_id
-             INNER JOIN status s ON s.id = o.status_id
-             WHERE o.provider_id = :company AND o.order_type = :type AND s.real_status IN (:statuses)
-               AND op.order_product_id IS NULL AND op.out_inventory_id IS NOT NULL AND o.order_date BETWEEN :start AND :end
-             GROUP BY op.product_id, op.out_inventory_id',
-            [
-                'company' => $companyId,
-                'type' => 'sale',
-                'statuses' => self::SALE_REAL_STATUSES,
-                'start' => $start->format('Y-m-d H:i:s'),
-                'end' => $end->format('Y-m-d H:i:s'),
-            ],
-            ['statuses' => ArrayParameterType::STRING]
-        ) as $row) {
-            $sales[(int) $row['product_id']][(int) $row['out_inventory_id']] = (float) $row['qty'];
-        }
-
-        return $sales;
-    }
-
     private function salesByProduct(int $companyId, \DateTimeImmutable $start, \DateTimeImmutable $end): array
     {
         $sales = [];
