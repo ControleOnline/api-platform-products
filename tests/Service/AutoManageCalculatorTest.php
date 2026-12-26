@@ -161,5 +161,20 @@ class AutoManageCalculatorTest extends TestCase
         self::assertSame(['pct' => 11.5, 'fixed' => 6.25], Calc::listingFees($flex, null));
         self::assertSame(['pct' => 11.5, 'fixed' => 14.25], Calc::listingFees($flex, 8.0));
         self::assertNull(Calc::listingFees([], null));
+        $selfService = [['price' => 50, 'percentage_fee' => 11.5, 'fixed_fee' => 0, 'shipping_cost' => 4.65, 'logistic_type' => 'self_service', 'flex' => true]];
+        self::assertSame(['pct' => 11.5, 'fixed' => 15.0], Calc::listingFees($selfService, 15.0));
+    }
+
+    /** Full (or drop-off) listing with Flex as a second channel keeps the observed shipping, not the own Flex cost (#71). */
+    public function testListingFeesFullWithFlexSecondChannelUseObservedShipping(): void
+    {
+        $full = [['price' => 29.9, 'percentage_fee' => 17, 'fixed_fee' => 0, 'shipping_cost' => 4.65, 'logistic_type' => 'fulfillment', 'flex' => true]];
+        self::assertSame(['pct' => 17.0, 'fixed' => 4.65], Calc::listingFees($full, 15.0));
+        $dropOff = [['price' => 29.9, 'percentage_fee' => 17, 'fixed_fee' => 0, 'shipping_cost' => 6.1, 'logistic_type' => 'xd_drop_off', 'flex' => true]];
+        self::assertSame(['pct' => 17.0, 'fixed' => 6.1], Calc::listingFees($dropOff, 15.0));
+
+        // Product 2165 (issue #71): cost 12.45, commission 17%, tax 0%, observed shipping 4.65 → 23.60 / 29.60.
+        $fees = Calc::listingFees($full, 15.0);
+        self::assertSame(['minimum' => 23.6, 'maximum' => 29.6], Calc::priceRange(12.45, 20, 60, $fees['pct'], 0, 0, 0, $fees['fixed']));
     }
 }
