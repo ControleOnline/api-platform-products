@@ -127,6 +127,7 @@ class InventoryCountersService
             ['open' => ArrayParameterType::STRING] + $productTypes
         ), 'sales');
 
+        // COALESCE: a manual draft with NULL other_informations must stay counted (NOT (... LIKE NULL) is NULL).
         $add($this->connection()->fetchAllAssociative(
             "SELECT op.in_inventory_id AS inventory_id, op.product_id, SUM(op.quantity) AS qty
              FROM order_product op
@@ -134,7 +135,7 @@ class InventoryCountersService
              INNER JOIN status s ON s.id = o.status_id
              WHERE o.order_type = 'purchase' AND s.real_status IN (:open) AND op.order_product_id IS NULL
                AND (o.app IS NULL OR o.app <> :estimatedApp)
-               AND NOT (s.status = :draft AND o.other_informations LIKE :auto)
+               AND NOT (s.status = :draft AND COALESCE(o.other_informations, '') LIKE :auto)
                AND op.in_inventory_id IN ($inventories) $productSql
              GROUP BY op.in_inventory_id, op.product_id",
             [

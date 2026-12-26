@@ -1,27 +1,31 @@
 {
-  "version": "1.0.21",
+  "version": "1.0.22",
   "rc": 1,
-  "branch": "rc/1.0.21-rc.1",
-  "baseMaster": "5c74549c5cb690ecd684f01ad87ddbd2a1f97ef2",
-  "baseStaging": "a36930beae338774e7a2ab0e6c7bda0e6d0b7b3c",
-  "baseTag": "v1.0.18",
+  "branch": "rc/1.0.22-rc.1",
+  "baseMaster": "d84cbf7b4ce137f0ff2383cfa56797a6ef273ded",
+  "baseStaging": "2d1357b555db91ea577f0a8c856747798b13c488",
+  "baseTag": "v1.0.20-rc.1",
   "tasks": [
     533
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "49c93a4389e6b095a3653a2f46f81283648e6f2f"
+    "ControleOnline/api-platform-products": "c05c43306c7ed81ee7a00c91028adf802a5f5dab"
   },
-  "preserves": "v1.0.18 (master = staging rc/1.0.18-rc.4)",
+  "preserves": "v1.0.19 (master tree == staging tree, rc/1.0.19-rc.1)",
   "validation": {
-    "rc1": "Sobre o master v1.0.18 + cherry-pick -x apenas da task-84 (PR #85): contadores sales/purchases/transit pela aplicação (serviço, comando products:inventory:counters, listener onFlush/postFlush), mín/máx do Full, compras estimadas diárias na rotina, GET /products/auto-manage/full-suggestion. InventoryCountersServiceTest 3/3; lint-and-unit verde."
+    "rc1": "Sobre o master v1.0.19 + cherry-pick -x apenas dos commits de retrabalho da #84 (PR #89: 3debac8, 3ba465c). FullSuggestionPlanner/SalesByStockReader extraidos, testes no CI. QA aceito em 3ba465c, Security aceito no delta f33c38b..3ba465c."
   },
+  "picked": [
+    "3debac8 (QA rework, PR #89)",
+    "3ba465c (PHPUnit 12 stubs, PR #89)"
+  ],
   "composition": {
     "task-533": [
-      "49c93a4"
+      "c05c433"
     ]
   },
-  "policy": "ordem Luiz 26/12 18:22 (bloco 5 Jagunços/ML)",
+  "policy": "ordem Luiz 26/12 18:22 (bloco 5). Corrige 1.0.21: restaura o conteudo da 1.0.20-rc.1 (task 84), perdido no merge tree-preserving",
   "force_deploy": true
 }
