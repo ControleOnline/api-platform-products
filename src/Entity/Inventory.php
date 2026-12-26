@@ -49,6 +49,12 @@ class Inventory
     /** Marketplace warehouse (e.g. Mercado Livre Full): the channel counts it, it is never own stock (api-platform-products#27). */
     public const TYPE_FULFILLMENT = 'fulfillment';
 
+    /**
+     * Stock that belongs to a dropshipping supplier (api-platform-integration#533): the supplier ships it, so it is
+     * never own stock and never Full. `supplier` points to the supplier people.
+     */
+    public const TYPE_DROPSHIPPING = 'dropshipping';
+
     #[ORM\Column(name: 'id', type: 'integer', nullable: false)]
     #[ORM\Id]
     #[ORM\GeneratedValue(strategy: 'IDENTITY')]
@@ -67,6 +73,12 @@ class Inventory
     #[ORM\JoinColumn(name: 'people_id', referencedColumnName: 'id', nullable: false)]
     #[Groups(['inventory:read', 'inventory:write'])]
     private $people;
+
+    /** Dropshipping supplier that owns this stock (only for type dropshipping). */
+    #[ORM\ManyToOne(targetEntity: People::class)]
+    #[ORM\JoinColumn(name: 'supplier_id', referencedColumnName: 'id', nullable: true)]
+    #[Groups(['inventory:read', 'inventory:write'])]
+    private $supplier;
 
     /**
      * Showcases (marketplaces/channels) that sell from this warehouse.
@@ -125,6 +137,22 @@ class Inventory
     {
         $this->people = $people;
         return $this;
+    }
+
+    public function getSupplier(): ?People
+    {
+        return $this->supplier;
+    }
+
+    public function setSupplier(?People $supplier): self
+    {
+        $this->supplier = $supplier;
+        return $this;
+    }
+
+    public function isDropshipping(): bool
+    {
+        return \ControleOnline\Service\AutoManage\AutoManageCalculator::isDropshippingInventory($this->type);
     }
 
     /** @return Collection<int, ProductShowcase> */

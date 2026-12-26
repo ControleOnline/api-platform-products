@@ -597,7 +597,7 @@ class ProductAutoManageService
         }
 
         $inventories = $connection->fetchAllAssociative('SELECT id, inventory, type FROM inventory WHERE people_id = ? ORDER BY id', [$companyId]);
-        $ownInventories = array_values(array_filter($inventories, static fn(array $i): bool => !Calc::isFulfillmentInventory($i['type'], $i['inventory']) && $i['type'] !== 'damaged'));
+        $ownInventories = array_values(array_filter($inventories, static fn(array $i): bool => !Calc::isFulfillmentInventory($i['type'], $i['inventory']) && !Calc::isDropshippingInventory($i['type']) && $i['type'] !== 'damaged'));
         $ownInventoryIds = array_map(static fn(array $i): int => (int) $i['id'], $ownInventories);
 
         $suppliers = [];
@@ -683,7 +683,7 @@ class ProductAutoManageService
             $daily = Calc::dailyDemand($sold['qty'], $settings->referenceDays());
             $stockRange = Calc::stockRange($daily, $leadTime, (float) $settings->get('safetyDays'), (float) $settings->get('cycleDays'));
 
-            $ownRows = array_values(array_filter($rows, static fn(array $r): bool => !$r['is_fulfillment'] && $r['inventory_type'] !== 'damaged'));
+            $ownRows = array_values(array_filter($rows, static fn(array $r): bool => !$r['is_fulfillment'] && !Calc::isDropshippingInventory($r['inventory_type']) && $r['inventory_type'] !== 'damaged'));
             $fullRows = array_values(array_filter($rows, static fn(array $r): bool => $r['is_fulfillment']));
 
             // Primary own stock = where purchases come in (default inbound warehouse), else the own row with more stock.
