@@ -1,28 +1,30 @@
 {
-  "version": "1.0.23",
+  "version": "1.0.24",
   "rc": 1,
-  "branch": "rc/1.0.23-rc.1",
-  "baseMaster": "af5950c5af8572673e24b8f44f1a5470c92e084a",
-  "baseTag": "v1.0.22",
+  "branch": "rc/1.0.24-rc.1",
+  "baseMaster": "87f87e36ed20000eb12a2f7f5f0bc3a451fbae21",
+  "baseStaging": "64f83e4ea8bd6b13ecb25daa8d865e52d051904f",
   "tasks": [
-    71
+    75,
+    25
   ],
   "taskRepository": "ControleOnline/api-platform-products",
-  "relatedTasks": [
-    "ControleOnline/api-platform-integration#349"
-  ],
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "0df130692bacddee0a52a5e67904ba9f24e2155d"
+    "ControleOnline/api-platform-products": "ed05d56fdd9d994c01b964736623f9dd089d8953"
   },
+  "preserves": "rc/1.0.23-rc.1 do bloco 4 (8b37be1: #71, integration#349) sobre o master v1.0.22 (bloco 5)",
   "composition": {
-    "task-71": [
-      "9d28e46"
+    "task-75": [
+      "ed05d56"
     ],
-    "task-349": [
-      "c0d0024"
+    "task-25": [
+      "ed05d56"
     ]
   },
-  "policy": "ordem Luiz 26/12 18:22 (bloco 4 Jagunços/ML); agents-brain-community#649",
+  "picked": [
+    "2a11f9c (PR #99: comando products:showcase:stock-policy e transferência aberta reserva na origem)"
+  ],
+  "policy": "ordem Luiz 26/12 18:22 (bloco 3 Jagunços/ML); agents-brain-community#649",
   "force_deploy": true
 }

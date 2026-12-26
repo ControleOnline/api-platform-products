@@ -19,6 +19,9 @@ use Doctrine\ORM\EntityManagerInterface;
  * - purchases: units of open purchase orders (open/pending) coming into this stock. Estimated bookkeeping purchases
  *   (app EstimatedPurchase) and the drafts the auto management rebuilds every day are not orders placed: out.
  * - transit: units of open transfer orders coming into this stock.
+ * - open transfers leaving a stock (e.g. a Full shipment in preparation) also count in its "sales": the units are
+ *   reserved there from the preparation on and are no longer sellable in other channels (decision of the owner in
+ *   api-platform-products#25: "a preparação para o Full já baixa do vendável").
  *
  * refresh() recomputes everything of a company (or only some products) and writes only what changed;
  * InventoryCountersListener calls it after each flush that touches orders or order items.
@@ -132,6 +135,18 @@ class InventoryCountersService
              GROUP BY op.out_inventory_id, op.product_id",
             ['company' => $companyId, 'open' => self::OPEN, 'mlWaiting' => self::ML_WAITING_LABELS] + $productParams,
             ['open' => ArrayParameterType::STRING, 'mlWaiting' => ArrayParameterType::STRING] + $productTypes
+        ), 'sales');
+
+        $add($this->connection()->fetchAllAssociative(
+            "SELECT op.out_inventory_id AS inventory_id, op.product_id, SUM(op.quantity) AS qty
+             FROM order_product op
+             INNER JOIN orders o ON o.id = op.order_id
+             INNER JOIN status s ON s.id = o.status_id
+             WHERE o.order_type = 'transfer' AND s.real_status IN (:open) AND op.order_product_id IS NULL
+               AND op.out_inventory_id IN ($inventories) $productSql
+             GROUP BY op.out_inventory_id, op.product_id",
+            ['company' => $companyId, 'open' => self::OPEN] + $productParams,
+            ['open' => ArrayParameterType::STRING] + $productTypes
         ), 'sales');
 
         // COALESCE: a manual draft with NULL other_informations must stay counted (NOT (... LIKE NULL) is NULL).
