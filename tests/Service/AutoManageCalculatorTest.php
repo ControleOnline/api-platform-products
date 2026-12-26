@@ -162,4 +162,14 @@ class AutoManageCalculatorTest extends TestCase
         self::assertSame(['pct' => 11.5, 'fixed' => 14.25], Calc::listingFees($flex, 8.0));
         self::assertNull(Calc::listingFees([], null));
     }
+
+    /** api-platform-integration#533: supplier stock is neither own stock nor Full. */
+    public function testDropshippingInventoryIsRecognisedByType(): void
+    {
+        self::assertTrue(Calc::isDropshippingInventory('dropshipping'));
+        self::assertTrue(Calc::isDropshippingInventory(' Dropshipping '));
+        self::assertFalse(Calc::isDropshippingInventory('fulfillment'));
+        self::assertFalse(Calc::isDropshippingInventory(null));
+        self::assertFalse(Calc::isFulfillmentInventory('dropshipping', 'B2drop Brás'));
+    }
 }

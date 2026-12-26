@@ -182,7 +182,7 @@ class ProductStockPolicyService
     {
         $own = [];
         foreach ($this->manager->getRepository(Inventory::class)->findBy(['people' => $company]) as $inventory) {
-            if ($inventory instanceof Inventory && !$inventory->isFulfillment()) {
+            if ($inventory instanceof Inventory && !$inventory->isFulfillment() && !$inventory->isDropshipping()) {
                 $own[(int) $inventory->getId()] = $inventory;
             }
         }
@@ -190,7 +190,7 @@ class ProductStockPolicyService
         if ($showcase instanceof ProductShowcase && !$showcase->getInventories()->isEmpty()) {
             $linked = [];
             foreach ($showcase->getInventories() as $inventory) {
-                if ($inventory instanceof Inventory && !$inventory->isFulfillment()) {
+                if ($inventory instanceof Inventory && !$inventory->isFulfillment() && !$inventory->isDropshipping()) {
                     $linked[] = (int) $inventory->getId();
                 }
             }
