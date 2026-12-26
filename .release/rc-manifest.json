@@ -1,17 +1,17 @@
 {
-  "version": "1.0.20",
+  "version": "1.0.22",
   "rc": 1,
-  "branch": "rc/1.0.20-rc.1",
-  "baseMaster": "5c74549c5cb690ecd684f01ad87ddbd2a1f97ef2",
-  "baseStaging": "c3962148bea5b58931b610f1936a730a890d616a",
-  "baseTag": "v1.0.19",
+  "branch": "rc/1.0.22-rc.1",
+  "baseMaster": "d84cbf7b4ce137f0ff2383cfa56797a6ef273ded",
+  "baseStaging": "2d1357b555db91ea577f0a8c856747798b13c488",
+  "baseTag": "v1.0.20-rc.1",
   "tasks": [
-    84
+    533
   ],
-  "taskRepository": "ControleOnline/api-platform-products",
+  "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "3ba465c917d6ee4b96dc69be7c0b732a5d3b86d0"
+    "ControleOnline/api-platform-products": "c05c43306c7ed81ee7a00c91028adf802a5f5dab"
   },
   "preserves": "v1.0.19 (master tree == staging tree, rc/1.0.19-rc.1)",
   "validation": {
@@ -20,5 +20,12 @@
   "picked": [
     "3debac8 (QA rework, PR #89)",
     "3ba465c (PHPUnit 12 stubs, PR #89)"
-  ]
+  ],
+  "composition": {
+    "task-533": [
+      "c05c433"
+    ]
+  },
+  "policy": "ordem Luiz 26/12 18:22 (bloco 5). Corrige 1.0.21: restaura o conteudo da 1.0.20-rc.1 (task 84), perdido no merge tree-preserving",
+  "force_deploy": true
 }
