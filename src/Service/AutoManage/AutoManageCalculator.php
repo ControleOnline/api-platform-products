@@ -156,8 +156,8 @@ final class AutoManageCalculator
 
     /**
      * Fees of a product from the listing fees downloaded from Mercado Livre (integration#251): for each listing,
-     * pct = percentage_fee and fixed = fixed_fee + seller shipping (own Flex delivery cost for Flex listings, empty
-     * = 0). With several listings the most expensive one (fees at its own price) wins, so the price never
+     * pct = percentage_fee and fixed = fixed_fee + seller shipping (own Flex delivery cost only for Flex listings,
+     * empty = 0; Full/drop-off with Flex as a second channel uses the listing shipping_cost, #71). With several listings the most expensive one (fees at its own price) wins, so the price never
      * undercharges. Null without listings.
      *
      * @param list<array<string, mixed>>|null $listings
@@ -171,7 +171,11 @@ final class AutoManageCalculator
                 continue;
             }
             $pct = max(0, (float) $listing['percentage_fee']);
-            $isFlex = (bool) ($listing['flex'] ?? false) || ($listing['logistic_type'] ?? '') === 'self_service';
+            // Own Flex delivery cost only for a Flex listing (self_service, or Flex without logistic type). A Full or
+            // drop-off listing with Flex as a second channel (self_service_in) keeps the shipping observed on the
+            // listing, like the fees screen (MercadoLivreFeesService) does (#71).
+            $logistic = (string) ($listing['logistic_type'] ?? '');
+            $isFlex = $logistic === 'self_service' || ($logistic === '' && (bool) ($listing['flex'] ?? false));
             $shipping = $isFlex ? (float) ($flexPerDelivery ?? 0) : max(0, (float) ($listing['shipping_cost'] ?? 0));
             $fixed = max(0, (float) ($listing['fixed_fee'] ?? 0)) + $shipping;
             $price = max(0, (float) ($listing['price'] ?? 0));
@@ -280,6 +284,12 @@ final class AutoManageCalculator
         $date = \DateTimeImmutable::createFromFormat('!Y-m-d', substr($value, 0, 10));
 
         return $date ?: null;
+    }
+
+    /** Supplier stock (dropshipping): neither own stock nor Full (api-platform-integration#533). */
+    public static function isDropshippingInventory(?string $type): bool
+    {
+        return strtolower(trim((string) $type)) === 'dropshipping';
     }
 
     public static function isFulfillmentInventory(?string $type, ?string $name): bool

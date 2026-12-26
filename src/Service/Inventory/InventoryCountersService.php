@@ -30,6 +30,12 @@ class InventoryCountersService
 {
     private const OPEN = ['open', 'pending'];
 
+    /**
+     * A paid Mercado Livre sale is "closed" since integration#349, but it is still waiting to ship while its label
+     * says paid / ready to ship: it keeps counting in "sales" like before.
+     */
+    private const ML_WAITING_LABELS = ['paid', 'ready to ship'];
+
     public function __construct(private readonly EntityManagerInterface $manager)
     {
     }
@@ -123,11 +129,12 @@ class InventoryCountersService
              FROM order_product op
              INNER JOIN orders o ON o.id = op.order_id
              INNER JOIN status s ON s.id = o.status_id
-             WHERE o.order_type = 'sale' AND s.real_status IN (:open) AND op.order_product_id IS NULL
+             WHERE o.order_type = 'sale' AND op.order_product_id IS NULL
+               AND (s.real_status IN (:open) OR (o.app = 'MercadoLivre' AND s.real_status = 'closed' AND s.status IN (:mlWaiting)))
                AND op.out_inventory_id IN ($inventories) $productSql
              GROUP BY op.out_inventory_id, op.product_id",
-            ['company' => $companyId, 'open' => self::OPEN] + $productParams,
-            ['open' => ArrayParameterType::STRING] + $productTypes
+            ['company' => $companyId, 'open' => self::OPEN, 'mlWaiting' => self::ML_WAITING_LABELS] + $productParams,
+            ['open' => ArrayParameterType::STRING, 'mlWaiting' => ArrayParameterType::STRING] + $productTypes
         ), 'sales');
 
         $add($this->connection()->fetchAllAssociative(
