@@ -177,4 +177,14 @@ class AutoManageCalculatorTest extends TestCase
         $fees = Calc::listingFees($full, 15.0);
         self::assertSame(['minimum' => 23.6, 'maximum' => 29.6], Calc::priceRange(12.45, 20, 60, $fees['pct'], 0, 0, 0, $fees['fixed']));
     }
+
+    /** api-platform-integration#533: supplier stock is neither own stock nor Full. */
+    public function testDropshippingInventoryIsRecognisedByType(): void
+    {
+        self::assertTrue(Calc::isDropshippingInventory('dropshipping'));
+        self::assertTrue(Calc::isDropshippingInventory(' Dropshipping '));
+        self::assertFalse(Calc::isDropshippingInventory('fulfillment'));
+        self::assertFalse(Calc::isDropshippingInventory(null));
+        self::assertFalse(Calc::isFulfillmentInventory('dropshipping', 'B2drop Brás'));
+    }
 }
