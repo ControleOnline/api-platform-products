@@ -56,6 +56,26 @@ class InventoryCountersServiceTest extends TestCase
         self::assertStringContainsString("COALESCE(o.other_informations, '') LIKE :auto", $purchase);
     }
 
+    /** Paid Mercado Livre sales are "closed" since integration#349 and still count in sales until shipped. */
+    public function testPaidMercadoLivreSaleStillCountsInSales(): void
+    {
+        $calls = [];
+        $connection = $this->createStub(Connection::class);
+        $connection->method('fetchAllAssociative')->willReturnCallback(
+            static function (string $sql, array $params = []) use (&$calls): array {
+                $calls[] = [$sql, $params];
+
+                return [];
+            }
+        );
+
+        (new InventoryCountersService($this->manager($connection)))->refresh(1, true);
+
+        [$sql, $params] = current(array_filter($calls, static fn(array $call): bool => str_contains($call[0], "order_type = 'sale'")));
+        self::assertStringContainsString("o.app = 'MercadoLivre' AND s.real_status = 'closed' AND s.status IN (:mlWaiting)", $sql);
+        self::assertSame(['paid', 'ready to ship'], $params['mlWaiting']);
+    }
+
     public function testDryRunWritesNothing(): void
     {
         $statements = [];
