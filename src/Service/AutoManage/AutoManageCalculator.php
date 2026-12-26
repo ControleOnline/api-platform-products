@@ -282,6 +282,12 @@ final class AutoManageCalculator
         return $date ?: null;
     }
 
+    /** Supplier stock (dropshipping): neither own stock nor Full (api-platform-integration#533). */
+    public static function isDropshippingInventory(?string $type): bool
+    {
+        return strtolower(trim((string) $type)) === 'dropshipping';
+    }
+
     public static function isFulfillmentInventory(?string $type, ?string $name): bool
     {
         if (strtolower(trim((string) $type)) === 'fulfillment') {
