@@ -56,6 +56,31 @@ class InventoryCountersServiceTest extends TestCase
         self::assertStringContainsString("COALESCE(o.other_informations, '') LIKE :auto", $purchase);
     }
 
+    public function testOpenTransferOutReservesTheUnitsInTheOriginStock(): void
+    {
+        $statements = [];
+        $connection = $this->connection(
+            sales: [['inventory_id' => 18, 'product_id' => 7, 'qty' => '1']],
+            purchases: [],
+            transit: [['inventory_id' => 20, 'product_id' => 7, 'qty' => '8']],
+            current: [],
+            statements: $statements,
+            transferOut: [['inventory_id' => 18, 'product_id' => 7, 'qty' => '8']],
+        );
+
+        (new InventoryCountersService($this->manager($connection)))->refresh(1);
+
+        $byInventory = [];
+        foreach ($statements as [$sql, $params]) {
+            $byInventory[$params['inventory_id']] = $params;
+        }
+        // Loja (18): 1 sold + 8 going to Full = 9 reserved; Full (20): 8 in transit.
+        self::assertSame(9.0, $byInventory[18]['sales']);
+        self::assertSame(0.0, $byInventory[18]['transit']);
+        self::assertSame(8.0, $byInventory[20]['transit']);
+        self::assertSame(0.0, $byInventory[20]['sales']);
+    }
+
     public function testDryRunWritesNothing(): void
     {
         $statements = [];
@@ -84,14 +109,15 @@ class InventoryCountersServiceTest extends TestCase
         self::assertSame(0, $summary['rows']);
     }
 
-    private function connection(array $sales, array $purchases, array $transit, array $current, array &$statements): Connection
+    private function connection(array $sales, array $purchases, array $transit, array $current, array &$statements, array $transferOut = []): Connection
     {
         $connection = $this->createStub(Connection::class);
         $connection->method('fetchAllAssociative')->willReturnCallback(
-            static function (string $sql) use ($sales, $purchases, $transit, $current): array {
+            static function (string $sql) use ($sales, $purchases, $transit, $current, $transferOut): array {
                 return match (true) {
                     str_contains($sql, "order_type = 'sale'") => $sales,
                     str_contains($sql, "order_type = 'purchase'") => $purchases,
+                    str_contains($sql, "order_type = 'transfer'") && str_contains($sql, 'op.out_inventory_id AS inventory_id') => $transferOut,
                     str_contains($sql, "order_type = 'transfer'") => $transit,
                     default => $current,
                 };
