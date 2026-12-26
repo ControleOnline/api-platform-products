@@ -1,31 +1,28 @@
 {
-  "version": "1.0.22",
+  "version": "1.0.23",
   "rc": 1,
-  "branch": "rc/1.0.22-rc.1",
-  "baseMaster": "d84cbf7b4ce137f0ff2383cfa56797a6ef273ded",
-  "baseStaging": "2d1357b555db91ea577f0a8c856747798b13c488",
-  "baseTag": "v1.0.20-rc.1",
+  "branch": "rc/1.0.23-rc.1",
+  "baseMaster": "af5950c5af8572673e24b8f44f1a5470c92e084a",
+  "baseTag": "v1.0.22",
   "tasks": [
-    533
+    71
   ],
-  "taskRepository": "ControleOnline/api-platform-integration",
+  "taskRepository": "ControleOnline/api-platform-products",
+  "relatedTasks": [
+    "ControleOnline/api-platform-integration#349"
+  ],
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "c05c43306c7ed81ee7a00c91028adf802a5f5dab"
+    "ControleOnline/api-platform-products": "0df130692bacddee0a52a5e67904ba9f24e2155d"
   },
-  "preserves": "v1.0.19 (master tree == staging tree, rc/1.0.19-rc.1)",
-  "validation": {
-    "rc1": "Sobre o master v1.0.19 + cherry-pick -x apenas dos commits de retrabalho da #84 (PR #89: 3debac8, 3ba465c). FullSuggestionPlanner/SalesByStockReader extraidos, testes no CI. QA aceito em 3ba465c, Security aceito no delta f33c38b..3ba465c."
-  },
-  "picked": [
-    "3debac8 (QA rework, PR #89)",
-    "3ba465c (PHPUnit 12 stubs, PR #89)"
-  ],
   "composition": {
-    "task-533": [
-      "c05c433"
+    "task-71": [
+      "9d28e46"
+    ],
+    "task-349": [
+      "c0d0024"
     ]
   },
-  "policy": "ordem Luiz 26/12 18:22 (bloco 5). Corrige 1.0.21: restaura o conteudo da 1.0.20-rc.1 (task 84), perdido no merge tree-preserving",
+  "policy": "ordem Luiz 26/12 18:22 (bloco 4 Jagunços/ML); agents-brain-community#649",
   "force_deploy": true
 }
