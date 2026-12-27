@@ -5,6 +5,7 @@ namespace ControleOnline\Entity;
 use Symfony\Component\Serializer\Attribute\Groups;
 use ApiPlatform\Doctrine\Orm\Filter\BooleanFilter;
 use ApiPlatform\Doctrine\Orm\Filter\OrderFilter;
+use ApiPlatform\Doctrine\Orm\Filter\RangeFilter;
 use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
 use ApiPlatform\Metadata\ApiFilter;
 use ApiPlatform\Metadata\ApiResource;
@@ -13,6 +14,7 @@ use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
 use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Put;
+use ControleOnline\Filter\ProductInventoryBelowMinimumFilter;
 use ControleOnline\Repository\ProductInventoryRepository;
 use Doctrine\ORM\Mapping as ORM;
 
@@ -37,6 +39,9 @@ use Doctrine\ORM\Mapping as ORM;
 #[ApiFilter(OrderFilter::class, properties: ['id', 'available', 'sales', 'purchases', 'transit'])]
 #[ApiFilter(SearchFilter::class, properties: ['id' => 'exact', 'inventory' => 'exact', 'product' => 'exact'])]
 #[ApiFilter(BooleanFilter::class, properties: ['autoManageStock', 'autoManagePrice'])]
+// Balances screen filters (api-platform-products#90): ?sales[gt]=0 and ?belowMinimum=1.
+#[ApiFilter(RangeFilter::class, properties: ['sales', 'available', 'minimum'])]
+#[ApiFilter(ProductInventoryBelowMinimumFilter::class)]
 #[ORM\Table(name: 'product_inventory')]
 #[ORM\Index(name: 'inventory_id', columns: ['inventory_id'])]
 #[ORM\Index(name: 'product_id', columns: ['product_id'])]

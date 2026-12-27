@@ -1,23 +1,20 @@
 {
-  "version": "1.0.26",
+  "version": "1.0.19",
   "rc": 1,
-  "branch": "rc/1.0.26-rc.1",
-  "baseMaster": "9b93db75f1de7f36580517557db1e50b3738ea92",
-  "baseStaging": "fea4278062b2776262ed7310467396e1197aa48d",
+  "branch": "rc/1.0.19-rc.1",
+  "baseMaster": "f33c38b2f6ee91c058c5f326b145d85b8ec0442f",
+  "baseStaging": "371b0e281a0a3d632bf776c0838decbf3adf3c5c",
+  "baseTag": "v1.0.18",
   "tasks": [
-    110
+    84
   ],
   "taskRepository": "ControleOnline/api-platform-products",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "2d81c1cfb97c2cfee735044752e2ca81dae16aa0"
+    "ControleOnline/api-platform-products": "8883e3ac529f72dda1480d68864804fa0a3fc739"
   },
-  "preserves": "master v1.0.25",
-  "composition": {
-    "task-110": [
-      "2d81c1cfb97c2cfee735044752e2ca81dae16aa0"
-    ]
-  },
-  "policy": "ordem Luiz 26/12 18:22 (bloco 9 Jagunços/ML); comando de leitura products:inventory:report",
-  "force_deploy": true
+  "preserves": "v1.0.18 (master = staging rc/1.0.18-rc.4)",
+  "validation": {
+    "rc1": "Sobre o master v1.0.18 + cherry-pick -x apenas da task-84 (PR #85): contadores sales/purchases/transit pela aplicação (serviço, comando products:inventory:counters, listener onFlush/postFlush), mín/máx do Full, compras estimadas diárias na rotina, GET /products/auto-manage/full-suggestion. InventoryCountersServiceTest 3/3; lint-and-unit verde."
+  }
 }
