@@ -44,5 +44,7 @@ jobs:
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/CostEstimatePlannerTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/InventoryMergePlannerTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/InventoryCountersServiceTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/StockMovementPlannerTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/StockMovementServiceTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/FullSuggestionPlannerTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/ShowcaseStockSettingsTest.php
