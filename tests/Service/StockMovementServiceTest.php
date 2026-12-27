@@ -22,7 +22,8 @@ class StockMovementServiceTest extends TestCase
         self::assertStringStartsWith('INSERT INTO extra_data', $statements[0][0]);
         self::assertSame(7, $statements[0][1]['field']);
         self::assertSame('1', $statements[0][1]['id']);
-        self::assertSame([['inventory' => 18, 'delta' => 3.0]], json_decode($statements[0][1]['value'], true)['moves']);
+        // JSON decodes 3.0 as int 3: compare by value.
+        self::assertEquals([['inventory' => 18, 'delta' => 3]], json_decode($statements[0][1]['value'], true)['moves']);
         self::assertStringContainsString('available = available + VALUES(available)', $statements[1][0]);
         self::assertSame(['inventory' => 18, 'delta' => 3.0, 'item' => 1], $statements[1][1]);
     }
