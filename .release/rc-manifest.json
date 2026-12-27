@@ -1,26 +1,23 @@
 {
-  "version": "1.0.25",
+  "version": "1.0.26",
   "rc": 1,
-  "branch": "rc/1.0.25-rc.1",
-  "baseMaster": "00da0b4484f094e0db6435e44aa96039727797ab",
-  "baseStaging": "6f1df96f1b44f9a9c789c162f35b2974d11c489a",
+  "branch": "rc/1.0.26-rc.1",
+  "baseMaster": "9b93db75f1de7f36580517557db1e50b3738ea92",
+  "baseStaging": "fea4278062b2776262ed7310467396e1197aa48d",
   "tasks": [
-    75
+    110
   ],
   "taskRepository": "ControleOnline/api-platform-products",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "762b1a92a2ca7a637c2932587d774e9585e4967a"
+    "ControleOnline/api-platform-products": "2d81c1cfb97c2cfee735044752e2ca81dae16aa0"
   },
-  "preserves": "master v1.0.24 (bloco 3, contém 1.0.22 bloco 5 e 1.0.23 bloco 4)",
+  "preserves": "master v1.0.25",
   "composition": {
-    "task-75": [
-      "762b1a9"
+    "task-110": [
+      "2d81c1cfb97c2cfee735044752e2ca81dae16aa0"
     ]
   },
-  "picked": [
-    "4d79ab2 (PR #107: comando de vitrine grava por DBAL)"
-  ],
-  "policy": "ordem Luiz 26/12 18:22 (bloco 3 Jagunços/ML); agents-brain-community#649",
+  "policy": "ordem Luiz 26/12 18:22 (bloco 9 Jagunços/ML); comando de leitura products:inventory:report",
   "force_deploy": true
 }
