@@ -1,29 +1,25 @@
 {
-  "version": "1.0.24",
+  "version": "1.0.25",
   "rc": 1,
-  "branch": "rc/1.0.24-rc.1",
-  "baseMaster": "87f87e36ed20000eb12a2f7f5f0bc3a451fbae21",
-  "baseStaging": "64f83e4ea8bd6b13ecb25daa8d865e52d051904f",
+  "branch": "rc/1.0.25-rc.1",
+  "baseMaster": "00da0b4484f094e0db6435e44aa96039727797ab",
+  "baseStaging": "6f1df96f1b44f9a9c789c162f35b2974d11c489a",
   "tasks": [
-    75,
-    25
+    75
   ],
   "taskRepository": "ControleOnline/api-platform-products",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "ed05d56fdd9d994c01b964736623f9dd089d8953"
+    "ControleOnline/api-platform-products": "762b1a92a2ca7a637c2932587d774e9585e4967a"
   },
-  "preserves": "rc/1.0.23-rc.1 do bloco 4 (8b37be1: #71, integration#349) sobre o master v1.0.22 (bloco 5)",
+  "preserves": "master v1.0.24 (bloco 3, contém 1.0.22 bloco 5 e 1.0.23 bloco 4)",
   "composition": {
     "task-75": [
-      "ed05d56"
-    ],
-    "task-25": [
-      "ed05d56"
+      "762b1a9"
     ]
   },
   "picked": [
-    "2a11f9c (PR #99: comando products:showcase:stock-policy e transferência aberta reserva na origem)"
+    "4d79ab2 (PR #107: comando de vitrine grava por DBAL)"
   ],
   "policy": "ordem Luiz 26/12 18:22 (bloco 3 Jagunços/ML); agents-brain-community#649",
   "force_deploy": true
