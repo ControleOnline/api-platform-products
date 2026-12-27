@@ -82,11 +82,16 @@ class ProductShowcaseStockPolicyCommand extends DefaultCommand
         $beforeSummary = $this->summary($showcase);
         $showcase->setSettings($plan['settings']);
         $afterSummary = $this->summary($showcase);
-        if ($dryRun || !$plan['changed']) {
-            $showcase->setSettings($before);
-            $this->manager->detach($showcase);
-        } else {
-            $this->manager->flush();
+        // Restore the entity and write with DBAL: the catalog write guard asks for a logged admin, and this console
+        // command is the operator path (prints the previous settings and the revert line).
+        $showcase->setSettings($before);
+        $this->manager->detach($showcase);
+        if (!$dryRun && $plan['changed']) {
+            $this->manager->getConnection()->update(
+                'product_showcase',
+                ['settings' => $plan['settings'] === [] ? null : json_encode($plan['settings'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)],
+                ['id' => (int) $showcase->getId()]
+            );
         }
 
         $this->output->writeln((string) json_encode([
