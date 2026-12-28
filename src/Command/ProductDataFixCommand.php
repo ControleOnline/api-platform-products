@@ -22,13 +22,16 @@ use Symfony\Component\Lock\LockFactory;
  *   products:data:fix --domain=<t> --company=1 --barcode=2422:7895315018412 --stock=2422:18:10 [--dry-run]
  *   products:data:fix --domain=<t> --revert=/path/backup.json
  *
- * --barcode=<product>:<code>       records the code on the product (source "operator") and removes the same code
- *                                  from the company's other products, so the scan finds only this one.
+ * --barcode=<product>:<code>       adds the code to the product (source "operator"). Other products keep their codes
+ *                                  (several colors may share one box code, e.g. the Durawell mouse).
  * --stock=<product>:<inventory>:<qty> sets the available quantity of that warehouse (creates the row if missing).
  * --name=<product>:<new name>      renames the product (e.g. the model printed on the box).
  *
- * Every applied run writes a JSON backup (rows before the change) to ~/backups and prints its path;
- * --revert=<file> restores exactly those rows.
+ * Every applied run first writes a JSON backup (rows before the change, 0600) to ~/backups and stops if it
+ * cannot; --revert=<file> restores exactly those rows, only in the same tenant database.
+ *
+ * --stock sets the available quantity directly (no purchase order): owner's decision of 28/12/2026 for the
+ * shop-floor counts (api-platform-products#118); the backup keeps the previous value.
  */
 #[AsCommand(name: 'products:data:fix', description: '[products:data:fix] Grava código de barras da caixa e contagem física por depósito (com --dry-run, backup e --revert).')]
 class ProductDataFixCommand extends DefaultCommand
@@ -130,6 +133,7 @@ class ProductDataFixCommand extends DefaultCommand
         $codes = array_values(array_unique(array_column($barcodes, 1)));
         $backup = [
             'domain' => (string) $this->input->getOption('domain'),
+            'database' => (string) $db->getDatabase(),
             'company' => $company,
             'created_at' => date('c'),
             'barcode_codes' => $codes,
@@ -163,7 +167,7 @@ class ProductDataFixCommand extends DefaultCommand
                 $backup['product_barcode'],
                 static fn (array $r) => $r['code'] === $code && (int) $r['product_id'] !== $product
             ), 'product_id'))));
-            $plan[] = ['barcode' => $code, 'product' => $product, 'removed_from' => $others];
+            $plan[] = ['barcode' => $code, 'product' => $product, 'also_on' => $others];
         }
         foreach ($stocks as [$product, $inventory, $qty]) {
             $before = null;
@@ -184,17 +188,17 @@ class ProductDataFixCommand extends DefaultCommand
             return Command::SUCCESS;
         }
 
-        $file = $this->writeBackup($backup);
+        try {
+            $file = $this->writeBackup($backup);
+        } catch (\RuntimeException $error) {
+            $this->output->writeln(sprintf('<error>Backup não gravado, nada foi alterado: %s</error>', $error->getMessage()));
+            return Command::FAILURE;
+        }
         $db->transactional(function (Connection $db) use ($barcodes, $stocks, $names, $company): void {
             foreach ($names as [$product, $name]) {
                 $db->executeStatement('UPDATE product SET product = :n WHERE id = :p', ['n' => $name, 'p' => $product]);
             }
             foreach ($barcodes as [$product, $code]) {
-                $db->executeStatement(
-                    'DELETE b FROM product_barcode b JOIN product p ON p.id = b.product_id
-                      WHERE p.company_id = :c AND b.code = :code AND b.product_id <> :p',
-                    ['c' => $company, 'code' => $code, 'p' => $product]
-                );
                 $db->executeStatement(
                     "INSERT INTO product_barcode (product_id, variation_id, variation, code, source, created_at)
                      VALUES (:p, '', NULL, :code, 'operator', NOW())
@@ -224,12 +228,26 @@ class ProductDataFixCommand extends DefaultCommand
     private function writeBackup(array $backup): string
     {
         $dir = rtrim((string) (getenv('HOME') ?: sys_get_temp_dir()), '/') . '/backups';
-        if (!is_dir($dir)) {
-            mkdir($dir, 0700, true);
+        if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) {
+            throw new \RuntimeException('não foi possível criar ' . $dir);
         }
-        $file = sprintf('%s/products-data-fix-%s-%s.json', $dir, preg_replace('/[^a-z0-9.-]/i', '_', $backup['domain']), date('Ymd-His'));
-        file_put_contents($file, json_encode($backup, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
-        chmod($file, 0600);
+        $json = json_encode($backup, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
+        $file = sprintf(
+            '%s/products-data-fix-%s-%s-%s.json',
+            $dir,
+            preg_replace('/[^a-z0-9.-]/i', '_', (string) $backup['domain']),
+            date('Ymd-His'),
+            bin2hex(random_bytes(3))
+        );
+        $previous = umask(0077);
+        try {
+            $handle = @fopen($file, 'x');
+            if ($handle === false || fwrite($handle, $json) !== strlen($json) || !fclose($handle)) {
+                throw new \RuntimeException('não foi possível gravar ' . $file);
+            }
+        } finally {
+            umask($previous);
+        }
 
         return $file;
     }
@@ -237,22 +255,50 @@ class ProductDataFixCommand extends DefaultCommand
     private function revert(Connection $db, string $file): int
     {
         $backup = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
-        if (!is_array($backup) || !isset($backup['company'])) {
+        if (!is_array($backup) || !isset($backup['company'], $backup['domain'])) {
             $this->output->writeln('<error>Backup inválido.</error>');
             return Command::INVALID;
         }
-        $db->transactional(function (Connection $db) use ($backup): void {
+        $domain = (string) $this->input->getOption('domain');
+        if ($backup['domain'] !== $domain || (isset($backup['database']) && $backup['database'] !== (string) $db->getDatabase())) {
+            $this->output->writeln(sprintf('<error>O backup é de %s; o comando está em %s.</error>', $backup['domain'], $domain));
+            return Command::INVALID;
+        }
+        $company = (int) $backup['company'];
+        $ownProducts = static fn (array $ids): bool => $ids === [] || (int) $db->fetchOne(
+            'SELECT COUNT(*) FROM product WHERE company_id = :c AND id IN (:ids)',
+            ['c' => $company, 'ids' => array_values(array_unique($ids))],
+            ['ids' => \Doctrine\DBAL\ArrayParameterType::INTEGER]
+        ) === count(array_unique($ids));
+        $ids = array_merge(
+            array_map('intval', array_column((array) ($backup['product_barcode'] ?? []), 'product_id')),
+            array_map('intval', array_column((array) ($backup['stock_keys'] ?? []), 'product_id')),
+            array_map('intval', array_column((array) ($backup['product_names'] ?? []), 'id'))
+        );
+        if (!$ownProducts($ids)) {
+            $this->output->writeln('<error>O backup cita produtos que não são da empresa.</error>');
+            return Command::INVALID;
+        }
+        $db->transactional(function (Connection $db) use ($backup, $company): void {
             foreach ((array) ($backup['product_names'] ?? []) as $row) {
                 $db->executeStatement('UPDATE product SET product = :n WHERE id = :p', ['n' => (string) $row['product'], 'p' => (int) $row['id']]);
             }
             foreach ((array) ($backup['barcode_codes'] ?? []) as $code) {
                 $db->executeStatement(
                     'DELETE b FROM product_barcode b JOIN product p ON p.id = b.product_id WHERE p.company_id = :c AND b.code = :code',
-                    ['c' => (int) $backup['company'], 'code' => (string) $code]
+                    ['c' => $company, 'code' => (string) $code]
                 );
             }
             foreach ((array) ($backup['product_barcode'] ?? []) as $row) {
-                $db->insert('product_barcode', $row);
+                $db->executeStatement(
+                    'INSERT INTO product_barcode (product_id, variation_id, variation, code, source, created_at)
+                     VALUES (:p, :vid, :v, :code, :source, :created)',
+                    [
+                        'p' => (int) $row['product_id'], 'vid' => (string) ($row['variation_id'] ?? ''),
+                        'v' => $row['variation'] ?? null, 'code' => (string) $row['code'],
+                        'source' => (string) ($row['source'] ?? 'operator'), 'created' => (string) ($row['created_at'] ?? date('Y-m-d H:i:s')),
+                    ]
+                );
             }
             foreach ((array) ($backup['stock_keys'] ?? []) as $key) {
                 $before = null;
