@@ -48,3 +48,4 @@ jobs:
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/StockMovementServiceTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/FullSuggestionPlannerTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/ShowcaseStockSettingsTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/DataFixInputTest.php
