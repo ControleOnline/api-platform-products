@@ -69,7 +69,7 @@ class ProductInventoryReportCommand extends DefaultCommand
 
         if ($this->input->getOption('warehouses')) {
             $result['warehouses'] = $db->fetchAllAssociative(
-                'SELECT i.id, i.inventory AS name, i.type, i.supplier_id, COUNT(pi.id) AS lines, COALESCE(SUM(pi.available), 0) AS available_sum
+                'SELECT i.id, i.inventory AS name, i.type, i.supplier_id, COUNT(pi.id) AS line_count, COALESCE(SUM(pi.available), 0) AS available_sum
                    FROM inventory i LEFT JOIN product_inventory pi ON pi.inventory_id = i.id
                   WHERE i.people_id = :c GROUP BY i.id, i.inventory, i.type, i.supplier_id ORDER BY i.id',
                 ['c' => $company]
