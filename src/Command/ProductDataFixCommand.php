@@ -25,6 +25,7 @@ use Symfony\Component\Lock\LockFactory;
  * --barcode=<product>:<code>       records the code on the product (source "operator") and removes the same code
  *                                  from the company's other products, so the scan finds only this one.
  * --stock=<product>:<inventory>:<qty> sets the available quantity of that warehouse (creates the row if missing).
+ * --name=<product>:<new name>      renames the product (e.g. the model printed on the box).
  *
  * Every applied run writes a JSON backup (rows before the change) to ~/backups and prints its path;
  * --revert=<file> restores exactly those rows.
@@ -51,6 +52,7 @@ class ProductDataFixCommand extends DefaultCommand
         $this
             ->addOption('company', null, InputOption::VALUE_REQUIRED, 'ID da empresa (people)')
             ->addOption('barcode', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, '<produto>:<código> (repetível)')
+            ->addOption('name', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, '<produto>:<nome novo> (repetível)')
             ->addOption('stock', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, '<produto>:<depósito>:<quantidade> (repetível)')
             ->addOption('revert', null, InputOption::VALUE_REQUIRED, 'Arquivo de backup a restaurar')
             ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Só mostra o que mudaria');
@@ -97,12 +99,21 @@ class ProductDataFixCommand extends DefaultCommand
             }
             $stocks[] = $parsed;
         }
-        if ($barcodes === [] && $stocks === []) {
-            $this->output->writeln('<error>Informe --barcode e/ou --stock.</error>');
+        $names = [];
+        foreach ((array) $this->input->getOption('name') as $value) {
+            $parsed = DataFixInput::name((string) $value);
+            if ($parsed === null) {
+                $this->output->writeln(sprintf('<error>--name inválido: %s (use produto:nome)</error>', $value));
+                return Command::INVALID;
+            }
+            $names[] = $parsed;
+        }
+        if ($barcodes === [] && $stocks === [] && $names === []) {
+            $this->output->writeln('<error>Informe --barcode, --stock e/ou --name.</error>');
             return Command::INVALID;
         }
 
-        $productIds = array_unique(array_merge(array_column($barcodes, 0), array_column($stocks, 0)));
+        $productIds = array_unique(array_merge(array_column($barcodes, 0), array_column($stocks, 0), array_column($names, 0)));
         foreach ($productIds as $id) {
             if ((int) $db->fetchOne('SELECT COUNT(*) FROM product WHERE id = :id AND company_id = :c', ['id' => $id, 'c' => $company]) !== 1) {
                 $this->output->writeln(sprintf('<error>Produto %d não é da empresa %d.</error>', $id, $company));
@@ -130,7 +141,11 @@ class ProductDataFixCommand extends DefaultCommand
             ),
             'product_inventory' => [],
             'stock_keys' => [],
+            'product_names' => [],
         ];
+        foreach ($names as [$product, $name]) {
+            $backup['product_names'][] = ['id' => $product, 'product' => (string) $db->fetchOne('SELECT product FROM product WHERE id = :id', ['id' => $product])];
+        }
         foreach ($stocks as [$product, $inventory]) {
             $backup['stock_keys'][] = ['product_id' => $product, 'inventory_id' => $inventory];
             $row = $db->fetchAssociative(
@@ -160,13 +175,20 @@ class ProductDataFixCommand extends DefaultCommand
             $plan[] = ['stock' => $product, 'inventory' => $inventory, 'before' => $before, 'after' => $qty];
         }
 
+        foreach ($names as $i => [$product, $name]) {
+            $plan[] = ['name' => $product, 'before' => $backup['product_names'][$i]['product'], 'after' => $name];
+        }
+
         if ($this->input->getOption('dry-run')) {
             $this->output->writeln((string) json_encode(['dry_run' => true, 'plan' => $plan], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
             return Command::SUCCESS;
         }
 
         $file = $this->writeBackup($backup);
-        $db->transactional(function (Connection $db) use ($barcodes, $stocks, $company): void {
+        $db->transactional(function (Connection $db) use ($barcodes, $stocks, $names, $company): void {
+            foreach ($names as [$product, $name]) {
+                $db->executeStatement('UPDATE product SET product = :n WHERE id = :p', ['n' => $name, 'p' => $product]);
+            }
             foreach ($barcodes as [$product, $code]) {
                 $db->executeStatement(
                     'DELETE b FROM product_barcode b JOIN product p ON p.id = b.product_id
@@ -220,6 +242,9 @@ class ProductDataFixCommand extends DefaultCommand
             return Command::INVALID;
         }
         $db->transactional(function (Connection $db) use ($backup): void {
+            foreach ((array) ($backup['product_names'] ?? []) as $row) {
+                $db->executeStatement('UPDATE product SET product = :n WHERE id = :p', ['n' => (string) $row['product'], 'p' => (int) $row['id']]);
+            }
             foreach ((array) ($backup['barcode_codes'] ?? []) as $code) {
                 $db->executeStatement(
                     'DELETE b FROM product_barcode b JOIN product p ON p.id = b.product_id WHERE p.company_id = :c AND b.code = :code',

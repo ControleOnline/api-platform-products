@@ -34,4 +34,11 @@ class DataFixInputTest extends TestCase
         self::assertNull(DataFixInput::stock('2403:18'));
         self::assertNull(DataFixInput::stock('2403:18:4:1'));
     }
+
+    public function testNameKeepsColonsInTheText(): void
+    {
+        self::assertSame([2318, 'Headset Gamer Kapbom Ka-9008: Preto'], DataFixInput::name('2318: Headset Gamer Kapbom Ka-9008: Preto '));
+        self::assertNull(DataFixInput::name('2318:   '));
+        self::assertNull(DataFixInput::name('abc:Nome'));
+    }
 }
