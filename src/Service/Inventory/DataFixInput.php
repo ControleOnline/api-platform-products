@@ -16,4 +16,15 @@ final class DataFixInput
     {
         return preg_match('/^(\d+):(\d+):(\d+)$/', trim($value), $m) ? [(int) $m[1], (int) $m[2], (int) $m[3]] : null;
     }
+
+    /** "<product>:<new name>" (1-255 chars). @return array{0:int,1:string}|null */
+    public static function name(string $value): ?array
+    {
+        if (!preg_match('/^(\d+):(.+)$/s', trim($value), $m)) {
+            return null;
+        }
+        $name = trim($m[2]);
+
+        return $name !== '' && mb_strlen($name) <= 255 ? [(int) $m[1], $name] : null;
+    }
 }
