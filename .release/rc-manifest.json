@@ -1,23 +1,21 @@
 {
-  "version": "1.0.26",
+  "version": "1.0.27",
   "rc": 1,
-  "branch": "rc/1.0.26-rc.1",
-  "baseMaster": "9b93db75f1de7f36580517557db1e50b3738ea92",
-  "baseStaging": "fea4278062b2776262ed7310467396e1197aa48d",
+  "branch": "rc/1.0.27-rc.1",
+  "baseMaster": "7841e98233e9ed49c11674d75bfbc6caee202036",
+  "baseTag": "v1.0.26",
   "tasks": [
-    110
+    87
   ],
   "taskRepository": "ControleOnline/api-platform-products",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "2d81c1cfb97c2cfee735044752e2ca81dae16aa0"
+    "ControleOnline/api-platform-products": "2b44bdf4f9b0a23f854d8f93b43b7d84064be603"
   },
-  "preserves": "master v1.0.25",
   "composition": {
-    "task-110": [
-      "2d81c1cfb97c2cfee735044752e2ca81dae16aa0"
+    "task-87": [
+      "fbcca4960c4f83ad6cc720b80547d327573f75a8",
+      "d7521b9b77e90a935a1659bcbd7104baf616a5e7"
     ]
-  },
-  "policy": "ordem Luiz 26/12 18:22 (bloco 9 Jagunços/ML); comando de leitura products:inventory:report",
-  "force_deploy": true
+  }
 }
