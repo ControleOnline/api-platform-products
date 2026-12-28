@@ -37,6 +37,12 @@ services:
             - { name: doctrine.event_listener, event: onFlush }
             - { name: doctrine.event_listener, event: postFlush }
 
+    # Stock balance (available) moved by order status: closed = move, canceled = revert (#87)
+    ControleOnline\Listener\StockMovementListener:
+        tags:
+            - { name: doctrine.event_listener, event: onFlush }
+            - { name: doctrine.event_listener, event: postFlush }
+
     # "Avise-me quando chegar" (#75): stock in -> waiting integration rows go to Messenger
     ControleOnline\Listener\ProductStockAlertListener:
         tags:
