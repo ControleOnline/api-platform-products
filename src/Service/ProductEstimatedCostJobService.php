@@ -7,15 +7,14 @@ use ControleOnline\Entity\People;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
- * Queue of the estimated purchases (api-platform-products#38): the request records the parameters in a JSON
+ * Queue of the real cost imports (api-platform-products#38): the request records the parameters in a JSON
  * file and an Import row in "open"; the imports worker (import:start) runs it and stores the result as JSON in
  * the feedback. Same format as the integration jobs (api-platform-integration#176), so both screens read it.
  */
 class ProductEstimatedCostJobService
 {
-    public const TYPE_GENERATE = 'estimated_costs_generate';
     public const TYPE_APPLY = 'estimated_costs_apply';
-    public const TYPES = [self::TYPE_GENERATE, self::TYPE_APPLY];
+    public const TYPES = [self::TYPE_APPLY];
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,

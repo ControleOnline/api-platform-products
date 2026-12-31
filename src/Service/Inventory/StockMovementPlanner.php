@@ -16,7 +16,7 @@ use ControleOnline\Service\ProductEstimatedCostService;
  * - a moved item is reverted once, with the deltas it really moved, when its order is canceled.
  *
  * Out of scope on purpose: Mercado Livre orders (MercadoLivreStockService already moves them, and any item it marked),
- * estimated bookkeeping purchases (not goods received), child items (components of a root item, like the counters)
+ * legacy estimated purchases (not goods received), child items (components of a root item, like the counters)
  * and services (no stock).
  */
 final class StockMovementPlanner
