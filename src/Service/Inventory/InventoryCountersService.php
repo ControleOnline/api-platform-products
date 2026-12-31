@@ -16,7 +16,7 @@ use Doctrine\ORM\EntityManagerInterface;
  * - sales: units of open sale orders (real status open/pending) leaving this stock: sold, not delivered yet.
  *   Informative: the Mercado Livre integration already takes the units out of "available" when the sale arrives,
  *   so the purchase need does not subtract it again (ProductAutoManageService::analyze).
- * - purchases: units of open purchase orders (open/pending) coming into this stock. Estimated bookkeeping purchases
+ * - purchases: units of open purchase orders (open/pending) coming into this stock. Legacy estimated purchases
  *   (app EstimatedPurchase) and the drafts the auto management rebuilds every day are not orders placed: out.
  * - transit: units of open transfer orders coming into this stock.
  * - open transfers leaving a stock (e.g. a Full shipment in preparation) also count in its "sales": the units are

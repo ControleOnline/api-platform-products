@@ -21,7 +21,6 @@ class ProductAutoManageRoutine implements MaintenanceRoutineInterface
         private ProductAutoManageService $autoManageService,
         private ProductCostEstimateService $costEstimateService,
         private ?InventoryCountersService $counters = null,
-        private ?ProductEstimatedCostService $estimatedPurchases = null,
     ) {}
 
     public function key(): string
@@ -63,8 +62,6 @@ class ProductAutoManageRoutine implements MaintenanceRoutineInterface
 
             return [
                 'counters' => $counters,
-                // Estimated bookkeeping purchases (cost = % of the sale) follow the new sales every day (#84).
-                'estimated_purchases' => $this->estimatedPurchases?->refreshIfGenerated($companyId),
                 'cost_estimate' => $this->costEstimateService->refresh($companyId),
                 'recalculate' => $this->autoManageService->recalculate($company, $dispatchPrices),
                 'purchase_orders' => $this->autoManageService->generatePurchaseOrders($company, $forcePurchase),

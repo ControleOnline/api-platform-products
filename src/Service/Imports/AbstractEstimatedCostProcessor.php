@@ -8,7 +8,7 @@ use ControleOnline\Service\ProductEstimatedCostJobService;
 use ControleOnline\Service\ProductEstimatedCostService;
 use Doctrine\ORM\EntityManagerInterface;
 
-/** Runs a queued estimated-purchases job and stores its result as JSON in the feedback (api-platform-products#38). */
+/** Runs a queued real-costs job and stores its result as JSON in the feedback (api-platform-products#38). */
 abstract class AbstractEstimatedCostProcessor implements ImportProcessorInterface
 {
     public function __construct(

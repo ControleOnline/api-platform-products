@@ -15,7 +15,7 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
-/** Estimated purchases and the switch to real costs (ControleOnline/api-platform-products#32). */
+/** Real product costs in bulk (ControleOnline/api-platform-products#32). */
 class ProductEstimatedCostController extends AbstractController
 {
     public function __construct(
@@ -69,33 +69,13 @@ class ProductEstimatedCostController extends AbstractController
         } else {
             $params['costs'] = array_values(array_filter((array) ($payload['costs'] ?? []), 'is_array'));
         }
-        // Validate the sheet in the request (cheap); the matching and the rebuild run in the worker.
+        // Validate the sheet in the request (cheap); the matching runs in the worker.
         $rows = isset($params['csv']) ? ProductEstimatedCostService::parseCsv($params['csv']) : $params['costs'];
         if ($rows === []) {
             return new JsonResponse(['error' => 'Nenhuma linha sku;custo recebida'], Response::HTTP_BAD_REQUEST);
         }
 
         return new JsonResponse($this->jobs->enqueue($company, ProductEstimatedCostJobService::TYPE_APPLY, $params, $this->user()), Response::HTTP_ACCEPTED);
-    }
-
-    /** Rebuilds the estimated purchases (pct and app optional), queued (#38). */
-    #[Route('/products/estimated-costs/generate', name: 'products_estimated_costs_generate', methods: ['POST'])]
-    #[IsGranted('ROLE_HUMAN')]
-    public function generate(Request $request): JsonResponse
-    {
-        $company = $this->resolveCompany($request);
-        if (!$company instanceof People) {
-            return new JsonResponse(['error' => 'Empresa não encontrada'], Response::HTTP_NOT_FOUND);
-        }
-        $this->catalogAccess->assertManageCompany($company);
-        $payload = json_decode((string) $request->getContent(), true);
-        $payload = is_array($payload) ? $payload : [];
-
-        return new JsonResponse($this->jobs->enqueue($company, ProductEstimatedCostJobService::TYPE_GENERATE, [
-            'pct' => isset($payload['pct']) ? (float) $payload['pct'] : null,
-            'app' => isset($payload['app']) ? (string) $payload['app'] : null,
-            'dry_run' => filter_var($payload['dry_run'] ?? false, FILTER_VALIDATE_BOOLEAN),
-        ], $this->user()), Response::HTTP_ACCEPTED);
     }
 
     /** History of the queued jobs (state queued / processing / done / error and the result). */
