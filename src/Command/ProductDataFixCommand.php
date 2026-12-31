@@ -5,6 +5,7 @@ namespace ControleOnline\Command;
 use ControleOnline\Service\DatabaseSwitchService;
 use ControleOnline\Service\Inventory\DataFixInput;
 use ControleOnline\Service\LoggerService;
+use ControleOnline\Service\ProductBarcodeRule;
 use ControleOnline\Service\SkyNetService;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
@@ -22,8 +23,8 @@ use Symfony\Component\Lock\LockFactory;
  *   products:data:fix --domain=<t> --company=1 --barcode=2422:7895315018412 --stock=2422:18:10 [--dry-run]
  *   products:data:fix --domain=<t> --revert=/path/backup.json
  *
- * --barcode=<product>:<code>       adds the code to the product (source "operator"). Other products keep their codes
- *                                  (several colors may share one box code, e.g. the Durawell mouse).
+ * --barcode=<product>:<code>       adds the code to the product (source "operator"). Refused when another product of
+ *                                  the company has the code (variations of one product may share it).
  * --stock=<product>:<inventory>:<qty> sets the available quantity of that warehouse (creates the row if missing).
  * --name=<product>:<new name>      renames the product (e.g. the model printed on the box).
  *
@@ -161,6 +162,22 @@ class ProductDataFixCommand extends DefaultCommand
             }
         }
 
+        $rule = new ProductBarcodeRule();
+        $claimed = [];
+        foreach ($barcodes as [$product, $code]) {
+            $normalized = ProductBarcodeRule::normalize($code);
+            $other = $rule->conflict($db, $product, $code);
+            if ($other === null && ($claimed[$normalized] ?? $product) !== $product) {
+                $id = $claimed[$normalized];
+                $other = ['id' => $id, 'name' => (string) $db->fetchOne('SELECT product FROM product WHERE id = :id', ['id' => $id])];
+            }
+            if ($other !== null) {
+                $this->output->writeln('<error>' . ProductBarcodeRule::message($other['id'], $other['name']) . '</error>');
+                return Command::INVALID;
+            }
+            $claimed[$normalized] = $product;
+        }
+
         $plan = [];
         foreach ($barcodes as [$product, $code]) {
             $others = array_values(array_unique(array_map('intval', array_column(array_filter(
@@ -194,7 +211,7 @@ class ProductDataFixCommand extends DefaultCommand
             $this->output->writeln(sprintf('<error>Backup não gravado, nada foi alterado: %s</error>', $error->getMessage()));
             return Command::FAILURE;
         }
-        $db->transactional(function (Connection $db) use ($barcodes, $stocks, $names, $company): void {
+        $db->transactional(function (Connection $db) use ($barcodes, $stocks, $names, $company, $rule): void {
             foreach ($names as [$product, $name]) {
                 $db->executeStatement('UPDATE product SET product = :n WHERE id = :p', ['n' => $name, 'p' => $product]);
             }
@@ -205,6 +222,7 @@ class ProductDataFixCommand extends DefaultCommand
                      ON DUPLICATE KEY UPDATE source = source",
                     ['p' => $product, 'code' => $code]
                 );
+                $rule->sync($db, $product);
             }
             foreach ($stocks as [$product, $inventory, $qty]) {
                 $updated = $db->executeStatement(
@@ -299,6 +317,7 @@ class ProductDataFixCommand extends DefaultCommand
                         'source' => (string) ($row['source'] ?? 'operator'), 'created' => (string) ($row['created_at'] ?? date('Y-m-d H:i:s')),
                     ]
                 );
+                (new ProductBarcodeRule())->sync($db, (int) $row['product_id']);
             }
             foreach ((array) ($backup['stock_keys'] ?? []) as $key) {
                 $before = null;
