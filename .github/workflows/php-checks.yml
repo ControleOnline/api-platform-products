@@ -49,3 +49,12 @@ jobs:
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/FullSuggestionPlannerTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/ShowcaseStockSettingsTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/DataFixInputTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/ProductBarcodeRuleTest.php
+      - name: One barcode per product and company, on a real MySQL
+        env:
+          BARCODE_TEST_DB_URL: pdo-mysql://root:root@127.0.0.1:3306/barcode_test
+        run: |
+          set -e
+          sudo systemctl start mysql
+          mysql -uroot -proot -e 'CREATE DATABASE barcode_test; SET GLOBAL log_bin_trust_function_creators = 1'
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Database/ProductBarcodeRuleDatabaseTest.php
