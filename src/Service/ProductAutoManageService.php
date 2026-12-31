@@ -632,7 +632,7 @@ class ProductAutoManageService
         ) as $row) {
             $openPurchases[(int) $row['product_id']] = (float) $row['qty'];
         }
-        // Last real purchase: estimated bookkeeping purchases (EstimatedPurchase) and own drafts are not real costs.
+        // Last real purchase: legacy estimated purchases (EstimatedPurchase) and own drafts are not real costs.
         $lastPurchaseCost = [];
         foreach ($connection->fetchAllAssociative(
             'SELECT op.product_id, op.price FROM order_product op INNER JOIN orders o ON o.id = op.order_id
