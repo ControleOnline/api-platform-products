@@ -15,7 +15,7 @@ Issue: api-platform-products#87. Complementa os contadores de #84 (`sales`/`purc
 
 Pedidos `open`/`pending` não mexem no saldo (a transferência aberta já aparece em `transit`, #84).
 
-Ficam de fora: pedidos `app = MercadoLivre` e itens já marcados pela integração (`MercadoLivre/stock_out_inventory`) — o `MercadoLivreStockService` continua dono desses —, compras estimadas (`app = EstimatedPurchase`), itens filhos (`order_product_id` preenchido), produtos `service` e itens sem estoque no lado que move (contados em `skipped_no_inventory`).
+Ficam de fora: pedidos `app = MercadoLivre` e itens já marcados pela integração (`MercadoLivre/stock_out_inventory`) — o `MercadoLivreStockService` continua dono desses —, compras estimadas antigas (`app = EstimatedPurchase`, não são mais geradas), itens filhos (`order_product_id` preenchido), produtos `service` e itens sem estoque no lado que move (contados em `skipped_no_inventory`).
 
 ## Idempotência
 
