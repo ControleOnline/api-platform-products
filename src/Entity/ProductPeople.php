@@ -234,7 +234,7 @@ class ProductPeople
     #[ORM\PrePersist]
     public function initializeTimestamps(): void
     {
-        $now = new \DateTimeImmutable('now');
+        $now = new \DateTime('now');
 
         if (!$this->createdAt instanceof \DateTimeInterface) {
             $this->createdAt = $now;
@@ -246,6 +246,6 @@ class ProductPeople
     #[ORM\PreUpdate]
     public function refreshUpdatedAt(): void
     {
-        $this->updatedAt = new \DateTimeImmutable('now');
+        $this->updatedAt = new \DateTime('now');
     }
 }

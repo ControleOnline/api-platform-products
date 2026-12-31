@@ -230,6 +230,8 @@ class ProductAutoManageService
             'items' => $items,
             'groups' => $groups,
             'settings' => $settings->toArray(),
+            // Open drafts of the routine, for the "Atualizar pedido N (rascunho)" action (#90).
+            'drafts' => array_values(array_unique(array_values($this->openDrafts($company)))),
         ];
     }
 
@@ -630,7 +632,7 @@ class ProductAutoManageService
         ) as $row) {
             $openPurchases[(int) $row['product_id']] = (float) $row['qty'];
         }
-        // Last real purchase: estimated bookkeeping purchases (EstimatedPurchase) and own drafts are not real costs.
+        // Last real purchase: legacy estimated purchases (EstimatedPurchase) and own drafts are not real costs.
         $lastPurchaseCost = [];
         foreach ($connection->fetchAllAssociative(
             'SELECT op.product_id, op.price FROM order_product op INNER JOIN orders o ON o.id = op.order_id
