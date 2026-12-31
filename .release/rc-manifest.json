@@ -1,20 +1,18 @@
 {
-  "version": "1.0.19",
+  "version": "1.0.29",
   "rc": 1,
-  "branch": "rc/1.0.19-rc.1",
-  "baseMaster": "f33c38b2f6ee91c058c5f326b145d85b8ec0442f",
+  "branch": "rc/1.0.29-rc.1",
+  "baseMaster": "a593ac3b64313f72b1bfa4888a3418514710713a",
   "baseStaging": "371b0e281a0a3d632bf776c0838decbf3adf3c5c",
-  "baseTag": "v1.0.18",
+  "baseTag": "v1.0.19-rc.1",
   "tasks": [
-    84
+    32
   ],
   "taskRepository": "ControleOnline/api-platform-products",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "8883e3ac529f72dda1480d68864804fa0a3fc739"
+    "ControleOnline/api-platform-products": "c519ac05337de4eb5d47d7236067c2aadde4e676"
   },
   "preserves": "v1.0.18 (master = staging rc/1.0.18-rc.4)",
-  "validation": {
-    "rc1": "Sobre o master v1.0.18 + cherry-pick -x apenas da task-84 (PR #85): contadores sales/purchases/transit pela aplicação (serviço, comando products:inventory:counters, listener onFlush/postFlush), mín/máx do Full, compras estimadas diárias na rotina, GET /products/auto-manage/full-suggestion. InventoryCountersServiceTest 3/3; lint-and-unit verde."
-  }
+  "validation": "Remove a geração dos pedidos e faturas de compra estimada (api-platform-products#32, PR #124) e corrige as datas do vínculo produto-fornecedor, que impediam confirmar itens da NF-e de compra (PR #125)."
 }
