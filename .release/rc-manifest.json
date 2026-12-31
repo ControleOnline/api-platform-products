@@ -1,18 +1,24 @@
 {
-  "version": "1.0.29",
+  "version": "1.0.31",
   "rc": 1,
-  "branch": "rc/1.0.29-rc.1",
-  "baseMaster": "a593ac3b64313f72b1bfa4888a3418514710713a",
-  "baseStaging": "371b0e281a0a3d632bf776c0838decbf3adf3c5c",
-  "baseTag": "v1.0.19-rc.1",
+  "branch": "rc/1.0.31-rc.1",
+  "baseMaster": "71f451844f3c89f71acf3dd24368b5d60d8bb46c",
   "tasks": [
-    32
+    2343
   ],
-  "taskRepository": "ControleOnline/api-platform-products",
+  "coveredIssues": [
+    "ControleOnline/api-platform-integration#455"
+  ],
+  "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "c519ac05337de4eb5d47d7236067c2aadde4e676"
+    "ControleOnline/api-platform-products": "a741da2e674ecc2feb1cfc8d5df665f4ddca7709"
   },
-  "preserves": "v1.0.18 (master = staging rc/1.0.18-rc.4)",
-  "validation": "Remove a geração dos pedidos e faturas de compra estimada (api-platform-products#32, PR #124) e corrige as datas do vínculo produto-fornecedor, que impediam confirmar itens da NF-e de compra (PR #125)."
+  "sources": {
+    "task-455": [
+      "bd59e6b453750a19c01caaec75a4975ab0f2643d"
+    ]
+  },
+  "validation": "Trava de código de barras por empresa (app-community#2343) e item de NF-e como insumo (accounting#68).",
+  "baseTag": "v1.0.30-rc.1"
 }

@@ -19,7 +19,26 @@ class ProductCatalogAccessService
         ProductShowcase::class => ['company'], ProductShowcaseItem::class => ['showcase.company', 'product.company'],
     ];
 
+    /** @var list<int> companies whose catalog the running integration may write */
+    private array $integrationCompanies = [];
+
     public function __construct(private PeopleRoleService $roles, private EntityManagerInterface $manager) {}
+
+    /**
+     * Orders of a marketplace arrive without a logged user. The caller already resolved the store by its remote
+     * credentials, so only the catalog of that company is allowed, only while $action runs.
+     */
+    public function runForIntegration(People $company, \Closure $action): mixed
+    {
+        $id = (int) $company->getId();
+        if ($id <= 0) throw new \InvalidArgumentException('A persisted company is required.');
+        $this->integrationCompanies[] = $id;
+        try {
+            return $action();
+        } finally {
+            array_pop($this->integrationCompanies);
+        }
+    }
 
     public function supports(object|string $entity): bool
     {
@@ -31,6 +50,7 @@ class ProductCatalogAccessService
 
     public function assertReadCompany(?People $company): void
     {
+        if ($this->isIntegrationCompany($company)) return;
         if (!$company || !$this->roles->canAccessCompany($company, null, PeopleLink::HUMAN_LINK)) {
             throw new AccessDeniedException('Catalog company is not accessible.');
         }
@@ -38,6 +58,7 @@ class ProductCatalogAccessService
 
     public function assertManageCompany(?People $company): void
     {
+        if ($this->isIntegrationCompany($company)) return;
         if (!$company || !$this->roles->canAccessCompany($company, null, PeopleLink::ADMIN_LINK)) {
             throw new AccessDeniedException('A company catalog management grant is required.');
         }
@@ -126,6 +147,11 @@ class ProductCatalogAccessService
                 throw new AccessDeniedException('Recipe parent must belong to the group company.');
             }
         }
+    }
+
+    private function isIntegrationCompany(?People $company): bool
+    {
+        return $company && $this->integrationCompanies !== [] && (int) $company->getId() === end($this->integrationCompanies);
     }
 
     private function sameCompany(?People $left, ?People $right): bool
