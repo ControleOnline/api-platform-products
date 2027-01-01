@@ -1,24 +1,20 @@
 {
-  "version": "1.0.31",
+  "version": "1.0.32",
   "rc": 1,
-  "branch": "rc/1.0.31-rc.1",
-  "baseMaster": "71f451844f3c89f71acf3dd24368b5d60d8bb46c",
+  "branch": "rc/1.0.32-rc.1",
+  "baseMaster": "38f57bd68b0bfa0200b6a5a79bf984e0f9fbe0c9",
+  "baseTag": "v1.0.31-rc.1",
   "tasks": [
-    2343
+    26
   ],
-  "coveredIssues": [
-    "ControleOnline/api-platform-integration#455"
-  ],
-  "taskRepository": "ControleOnline/api-platform-integration",
+  "taskRepository": "ControleOnline/api-platform-products",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-products": "a741da2e674ecc2feb1cfc8d5df665f4ddca7709"
+    "ControleOnline/api-platform-products": "dc0e3621a21deab837499ae3a9b3607b1a0b9a2e"
   },
-  "sources": {
-    "task-455": [
-      "bd59e6b453750a19c01caaec75a4975ab0f2643d"
+  "composition": {
+    "task-26": [
+      "9810b3006d6c8ad3bf4dbd3d67c597bb0b9e62ca"
     ]
-  },
-  "validation": "Trava de código de barras por empresa (app-community#2343) e item de NF-e como insumo (accounting#68).",
-  "baseTag": "v1.0.30-rc.1"
+  }
 }
