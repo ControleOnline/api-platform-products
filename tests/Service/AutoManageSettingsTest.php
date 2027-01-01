@@ -22,4 +22,20 @@ class AutoManageSettingsTest extends TestCase
             $this->assertTrue((new AutoManageSettings(['priceEnabled' => $value]))->priceEnabled(), var_export($value, true));
         }
     }
+
+    /** api-platform-products#26: a price percentage is never a default of the code. */
+    public function testPricePercentagesAreOnlyTheConfiguredOnes(): void
+    {
+        $empty = new AutoManageSettings();
+        foreach (AutoManageSettings::PRICE_KEYS as $name) {
+            $this->assertFalse($empty->isConfigured($name), $name);
+            $this->assertNull($empty->configuredPct($name), $name);
+        }
+
+        $settings = new AutoManageSettings(['taxPct' => '0', 'minMarkupPct' => '25,5', 'mercadoLivreFeePct' => '', 'feePct' => '-1']);
+        $this->assertSame(0.0, $settings->configuredPct('taxPct'));
+        $this->assertSame(25.5, $settings->configuredPct('minMarkupPct'));
+        $this->assertNull($settings->configuredPct('mercadoLivreFeePct'));
+        $this->assertNull($settings->configuredPct('feePct'));
+    }
 }

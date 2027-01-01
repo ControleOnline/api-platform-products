@@ -7,8 +7,8 @@ use ControleOnline\Service\Inventory\InventoryCountersService;
 
 /**
  * Maintenance routine "products_auto_manage" (api-platform-products#27): enable it and give it a cron in the
- * "maintenance-routines" config of the main company (e.g. daily at 06:00). Per company it refreshes the estimated
- * product cost when the company turned it on (#48), recalculates the stock/price ranges of every stock and builds
+ * "maintenance-routines" config of the main company (e.g. daily at 06:00). Per company it recalculates the stock/price
+ * ranges of every stock (price floor from the real cost only, #26: the estimated cost no longer exists) and builds
  * the purchase drafts (one per supplier, plus "Fornecedor a definir"): an open draft of the routine is rebuilt
  * every day; a new one only when the configured purchase frequency is due (weekly by default,
  * config auto-purchase-frequency).
@@ -19,7 +19,6 @@ class ProductAutoManageRoutine implements MaintenanceRoutineInterface
 
     public function __construct(
         private ProductAutoManageService $autoManageService,
-        private ProductCostEstimateService $costEstimateService,
         private ?InventoryCountersService $counters = null,
     ) {}
 
@@ -35,8 +34,9 @@ class ProductAutoManageRoutine implements MaintenanceRoutineInterface
 
     public function description(): string
     {
-        return 'Atualiza o custo estimado (quando ligado), recalcula estoque mínimo/máximo e preço mínimo/máximo de cada '
-            . 'estoque pelas vendas e gera os pedidos de compra (rascunho, por fornecedor ou "Fornecedor a definir").';
+        return 'Recalcula estoque mínimo/máximo pelas vendas e o piso de preço (custo real da nota/pedido + frete + tarifa '
+            . 'do canal + imposto + margem configurados) de cada estoque e gera os pedidos de compra (rascunho, por '
+            . 'fornecedor ou "Fornecedor a definir").';
     }
 
     public function run(): array
@@ -62,7 +62,6 @@ class ProductAutoManageRoutine implements MaintenanceRoutineInterface
 
             return [
                 'counters' => $counters,
-                'cost_estimate' => $this->costEstimateService->refresh($companyId),
                 'recalculate' => $this->autoManageService->recalculate($company, $dispatchPrices),
                 'purchase_orders' => $this->autoManageService->generatePurchaseOrders($company, $forcePurchase),
             ];

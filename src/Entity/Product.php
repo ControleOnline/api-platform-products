@@ -119,8 +119,9 @@ class Product
     private $description = '';
 
     /**
-     * Product cost when no supplier has one (api-platform-products#48): a real cost (CSV of real costs) or an
-     * estimate (share of the sale price) flagged by costEstimated. Written by ProductCostEstimateService only.
+     * Product cost when no supplier has one (api-platform-products#48): a real cost (CSV of real costs, ML purchase).
+     * costEstimated = 1 marks an old estimate (share of the sale price): the estimate no longer exists and is ignored
+     * by the price floor (api-platform-products#26).
      */
     #[ORM\Column(name: 'cost_price', type: 'decimal', precision: 12, scale: 4, nullable: true)]
     #[Groups(['product:read'])]
