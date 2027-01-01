@@ -12,6 +12,7 @@ use ControleOnline\Event\ProductInventoryPriceRangeChangedEvent;
 use ControleOnline\Service\AutoManage\AutoManageCalculator as Calc;
 use ControleOnline\Service\AutoManage\AutoManageSettings;
 use ControleOnline\Service\AutoManage\FullSuggestionPlanner as FullRange;
+use ControleOnline\Service\AutoManage\PriceFloorComponents;
 use ControleOnline\Service\AutoManage\SalesByStockReader;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
@@ -79,18 +80,26 @@ class ProductAutoManageService
      * Recalculates every stock of the company. Stocks with the flag on get the new values stored; stocks with
      * the flag off only get the suggestion in auto_manage_log. $dispatchPrices = false: the new price ranges are
      * stored but not sent to the marketplaces now (preview them with mercadolivre:pricing:sync --dry-run first).
+     *
+     * Price floor (#26): minimum price = real cost + packaging + margin + freight/fixed fees + channel fee + tax, every
+     * component stored in auto_manage_log.price_components and the floor on product.price_floor. Without a real cost or
+     * with a percentage not configured the stored range is removed (no price protected by an invented number) and
+     * the stock is flagged in auto_manage_log.pricing_status (needs_real_cost | missing_config).
+     * $productIds: only these products (a confirmed NF-e item or a changed cost/component); null = every product.
      */
-    public function recalculate(People $company, bool $dispatchPrices = true): array
+    public function recalculate(People $company, bool $dispatchPrices = true, ?array $productIds = null): array
     {
         $settings = $this->getSettings($company);
-        $analysis = $this->analyze($company, $settings, null, null);
+        $analysis = $this->analyze($company, $settings, null, null, $productIds);
         $connection = $this->connection();
         $now = (new \DateTime())->format('Y-m-d H:i:s');
-        $summary = ['company' => (int) $company->getId(), 'products' => 0, 'stock_updated' => 0, 'price_updated' => 0, 'rows_created' => 0, 'without_cost' => 0, 'without_supplier' => 0];
+        $summary = ['company' => (int) $company->getId(), 'products' => 0, 'stock_updated' => 0, 'price_updated' => 0, 'price_cleared' => 0, 'rows_created' => 0, 'without_cost' => 0, 'without_supplier' => 0, 'needs_real_cost' => 0, 'missing_config' => []];
         $priceChanged = [];
 
         foreach ($analysis as $product) {
             $summary['products']++;
+            $productFloor = null;
+            $productPriced = false;
             if ($product['unit_cost'] === null) {
                 $summary['without_cost']++;
             }
@@ -112,7 +121,7 @@ class ProductAutoManageService
                     'minimum_price' => null,
                     'maximum_price' => null,
                 ];
-                $product['rows'][] = $product['own_row'] + ['is_fulfillment' => false, 'price_range' => $product['own_price_range']];
+                $product['rows'][] = $product['own_row'] + ['is_fulfillment' => false, 'price_range' => $product['own_price_range'], 'pricing_status' => $product['own_pricing_status'], 'missing_config' => $product['own_missing_config'], 'price_components' => $product['own_price_components']];
                 $summary['rows_created']++;
             }
 
@@ -136,9 +145,11 @@ class ProductAutoManageService
                     'fee_pct' => $row['fee_pct'] ?? null,
                     'fee_source' => $row['fee_source'] ?? null,
                     'fixed_fee' => $row['fixed_fee'] ?? null,
-                    'price_calculated' => $row['price_range_calculated'] ?? null,
-                    'price_floor' => $product['price_floor'],
-                    'price_floor_active' => (bool) ($row['price_floor_active'] ?? false),
+                    'pricing_status' => $row['pricing_status'] ?? null,
+                    'missing_config' => $row['missing_config'] ?? [],
+                    'price_components' => $row['price_components'] ?? null,
+                    // The snapshot floor of #48 no longer exists (#26); kept false for the readers of the log.
+                    'price_floor_active' => false,
                     'stock_applied' => false,
                     'price_applied' => false,
                 ];
@@ -168,16 +179,33 @@ class ProductAutoManageService
                 }
 
                 $range = $row['price_range'];
-                if ($settings->priceEnabled() && (int) $row['auto_manage_price'] === 1 && $range['minimum'] !== null) {
-                    if ((float) $row['minimum_price'] !== (float) $range['minimum'] || (float) $row['maximum_price'] !== (float) $range['maximum']) {
-                        $summary['price_updated']++;
+                if (($row['pricing_status'] ?? null) === PriceFloorComponents::STATUS_NEEDS_REAL_COST) {
+                    $summary['needs_real_cost']++;
+                }
+                foreach ($row['missing_config'] ?? [] as $key) {
+                    $summary['missing_config'][$key] = ($summary['missing_config'][$key] ?? 0) + 1;
+                }
+                if ($settings->priceEnabled() && (int) $row['auto_manage_price'] === 1) {
+                    $productPriced = true;
+                    if ($range['minimum'] !== null) {
+                        if ((float) $row['minimum_price'] !== (float) $range['minimum'] || (float) $row['maximum_price'] !== (float) $range['maximum']) {
+                            $summary['price_updated']++;
+                            $priceChanged[] = (int) $row['pi_id'];
+                        }
+                        $set[] = 'minimum_price = :minimum_price';
+                        $set[] = 'maximum_price = :maximum_price';
+                        $params['minimum_price'] = number_format((float) $range['minimum'], 2, '.', '');
+                        $params['maximum_price'] = number_format((float) $range['maximum'], 2, '.', '');
+                        $log['price_applied'] = true;
+                        $productFloor = max($productFloor ?? 0.0, (float) $range['minimum']);
+                    } elseif ($row['minimum_price'] !== null || $row['maximum_price'] !== null) {
+                        // No real cost / missing percentage: an old range (e.g. from the estimated cost) is removed,
+                        // never kept protecting the price with a number that is not real (#26).
+                        $set[] = 'minimum_price = NULL';
+                        $set[] = 'maximum_price = NULL';
+                        $summary['price_cleared']++;
                         $priceChanged[] = (int) $row['pi_id'];
                     }
-                    $set[] = 'minimum_price = :minimum_price';
-                    $set[] = 'maximum_price = :maximum_price';
-                    $params['minimum_price'] = number_format((float) $range['minimum'], 2, '.', '');
-                    $params['maximum_price'] = number_format((float) $range['maximum'], 2, '.', '');
-                    $log['price_applied'] = true;
                 }
 
                 $params['log'] = json_encode($log, JSON_UNESCAPED_UNICODE);
@@ -185,6 +213,19 @@ class ProductAutoManageService
                     sprintf('UPDATE product_inventory SET %s WHERE id = :id', implode(', ', $set)),
                     $params
                 );
+            }
+
+            // Product floor = the highest minimum of its auto priced stocks (the one the channels apply), or none
+            // without a real cost (#26). The #48 snapshot floor (price of the day) is replaced here.
+            if ($productPriced) {
+                $floor = $productFloor !== null ? round($productFloor, 2) : null;
+                if ($floor === null ? $product['price_floor'] !== null : ($product['price_floor'] === null || abs((float) $product['price_floor'] - $floor) >= 0.005)) {
+                    $connection->executeStatement(
+                        'UPDATE product SET price_floor = ?, price_floor_at = ? WHERE id = ?',
+                        [$floor !== null ? number_format($floor, 2, '.', '') : null, $floor !== null ? $now : null, (int) $product['product_id']]
+                    );
+                    $summary['floor_updated'] = ($summary['floor_updated'] ?? 0) + 1;
+                }
             }
         }
 
@@ -263,7 +304,7 @@ class ProductAutoManageService
     /**
      * Purchase drafts of the stocks with auto_manage_stock on that fell below the minimum: one order per supplier,
      * and one single draft "Fornecedor a definir" (placeholder person of the tenant) for the products without a
-     * supplier (#48). Items valued at the current cost (real or estimated), ranked by total profit in the last 30
+     * supplier (#48). Items valued at the current real cost (none = "sem custo real"), ranked by total profit in the last 30
      * days, then by units sold. Orders are real status "pending", label "draft", for the buyer to review and send.
      *
      * An open draft of the routine (still "draft") is rebuilt in place instead of creating another one; a draft
@@ -324,7 +365,6 @@ class ProductAutoManageService
                     'placeholder_supplier' => $placeholder,
                     'items' => count($group['rows']),
                     'units' => $units,
-                    'estimated_items' => count(array_filter($group['rows'], static fn(array $r): bool => (bool) $r['cost_estimated'])),
                     'items_without_cost' => count(array_filter($group['rows'], static fn(array $r): bool => $r['unit_cost'] === null)),
                     'total' => round((float) $order->getPrice(), 2),
                 ];
@@ -355,17 +395,13 @@ class ProductAutoManageService
     private function writeDraft(People $company, People $supplier, ?Order $order, array $rows, Status $status, Status $productStatus, AutoManageSettings $settings, bool $placeholder, \DateTimeImmutable $start, \DateTimeImmutable $end): Order
     {
         $now = new \DateTime();
-        $estimated = count(array_filter($rows, static fn(array $r): bool => (bool) $r['cost_estimated']));
         $withoutCost = count(array_filter($rows, static fn(array $r): bool => $r['unit_cost'] === null));
         $comments = 'Pedido de compra automático (estoque abaixo do mínimo), ordenado por lucro no período e giro.';
         if ($placeholder) {
             $comments .= ' Fornecedor a definir: escolha o fornecedor antes de enviar.';
         }
-        if ($estimated > 0) {
-            $comments .= sprintf(' %d de %d itens com custo ESTIMADO (%% do preço de venda) até chegarem os custos reais.', $estimated, count($rows));
-        }
         if ($withoutCost > 0) {
-            $comments .= sprintf(' %d itens sem custo.', $withoutCost);
+            $comments .= sprintf(' %d itens sem custo real (nota/pedido de compra): conciliar antes de enviar.', $withoutCost);
         }
 
         if ($order === null) {
@@ -391,7 +427,6 @@ class ProductAutoManageService
             'ranking' => 'total_profit, sold_quantity',
             'period' => ['from' => $start->format('Y-m-d'), 'to' => $end->format('Y-m-d')],
             'placeholder_supplier' => $placeholder,
-            'estimated_items' => $estimated,
             'products' => array_map(static fn(array $r): int => (int) $r['product_id'], $rows),
         ]);
 
@@ -412,8 +447,7 @@ class ProductAutoManageService
             $orderProduct->setPrice($unitCost);
             $orderProduct->setTotal(round($unitCost * $quantity, 2));
             $orderProduct->setComment(match (true) {
-                $row['unit_cost'] === null => 'sem custo',
-                (bool) $row['cost_estimated'] => 'custo estimado',
+                $row['unit_cost'] === null => 'sem custo real',
                 default => 'custo: ' . (string) $row['cost_source'],
             });
             if ($inventory instanceof Inventory) {
@@ -549,7 +583,6 @@ class ProductAutoManageService
             'price' => $product['price'],
             'unit_cost' => $product['unit_cost'],
             'cost_source' => $product['cost_source'],
-            'cost_estimated' => $product['cost_estimated'],
             'unit_profit' => $product['unit_cost'] !== null ? round($product['price'] - $product['unit_cost'], 2) : null,
             'total_profit' => Calc::periodProfit($product['period_revenue'], $product['period_units'], $product['unit_cost']),
             'margin_pct' => Calc::marginPct($product['price'], $product['unit_cost']),
@@ -561,20 +594,26 @@ class ProductAutoManageService
      * One entry per stockable product of the company with everything the formulas need.
      * $periodStart/$periodEnd: optional extra sales window used for the profit ranking.
      */
-    private function analyze(People $company, AutoManageSettings $settings, ?\DateTimeImmutable $periodStart, ?\DateTimeImmutable $periodEnd): array
+    private function analyze(People $company, AutoManageSettings $settings, ?\DateTimeImmutable $periodStart, ?\DateTimeImmutable $periodEnd, ?array $productIds = null): array
     {
         $companyId = (int) $company->getId();
         $connection = $this->connection();
         $now = new \DateTimeImmutable();
         $referenceStart = $now->modify(sprintf('-%d days', $settings->referenceDays()))->setTime(0, 0);
 
+        // $productIds: only these products (event of one confirmed NF-e item / changed cost, #26); null = all.
+        $onlyProducts = $productIds !== null ? array_values(array_unique(array_filter(array_map('intval', $productIds)))) : null;
+        if ($onlyProducts === []) {
+            return [];
+        }
         $products = $connection->fetchAllAssociative(
             'SELECT p.id, p.product, p.description, p.sku, p.price, p.type, p.default_in_inventory_id, pu.product_unit AS unity,
                     p.cost_price, p.cost_estimated, p.cost_source, p.price_floor
              FROM product p LEFT JOIN product_unity pu ON pu.id = p.product_unity_id
-             WHERE p.company_id = :company AND p.active = 1 AND p.type NOT IN (:types)',
-            ['company' => $companyId, 'types' => self::EXCLUDED_TYPES],
-            ['types' => ArrayParameterType::STRING]
+             WHERE p.company_id = :company AND p.active = 1 AND p.type NOT IN (:types)'
+                . ($onlyProducts !== null ? ' AND p.id IN (:ids)' : ''),
+            ['company' => $companyId, 'types' => self::EXCLUDED_TYPES] + ($onlyProducts !== null ? ['ids' => $onlyProducts] : []),
+            ['types' => ArrayParameterType::STRING, 'ids' => ArrayParameterType::INTEGER]
         );
         if ($products === []) {
             return [];
@@ -632,12 +671,14 @@ class ProductAutoManageService
         ) as $row) {
             $openPurchases[(int) $row['product_id']] = (float) $row['qty'];
         }
-        // Last real purchase: legacy estimated purchases (EstimatedPurchase) and own drafts are not real costs.
+        // Last real purchase: legacy estimated purchases (EstimatedPurchase), own drafts and canceled orders are not
+        // real costs (#26: only a confirmed purchase invoice/order).
         $lastPurchaseCost = [];
         foreach ($connection->fetchAllAssociative(
             'SELECT op.product_id, op.price FROM order_product op INNER JOIN orders o ON o.id = op.order_id
+             INNER JOIN status s ON s.id = o.status_id
              WHERE o.client_id = :company AND o.order_type = :type AND op.price > 0 AND o.order_date >= :since
-               AND (o.app IS NULL OR o.app <> :estimatedApp)
+               AND (o.app IS NULL OR o.app <> :estimatedApp) AND s.real_status <> \'canceled\'
                AND NOT (o.status_id = :draft AND o.other_informations LIKE :auto)
              ORDER BY o.order_date DESC, op.id DESC',
             ['company' => $companyId, 'type' => 'purchase', 'since' => $now->modify('-365 days')->format('Y-m-d'), 'estimatedApp' => ProductEstimatedCostService::APP] + $ownDraft
@@ -664,20 +705,18 @@ class ProductAutoManageService
                     break;
                 }
             }
+            // Real cost only (#26, owner 2027-01-01): an estimated product cost (cost_estimated = 1 or source
+            // "estimated…") is ignored; without a real cost the product has no cost and no automatic floor.
             $productCost = $product['cost_price'] !== null && (float) $product['cost_price'] > 0 ? (float) $product['cost_price'] : null;
-            $productCostEstimated = (int) ($product['cost_estimated'] ?? 0) === 1;
-            if ($unitCost === null && $productCost !== null && !$productCostEstimated) {
+            $productCostReal = (int) ($product['cost_estimated'] ?? 0) !== 1
+                && PriceFloorComponents::realCostSource((string) ($product['cost_source'] ?: 'product'));
+            if ($unitCost === null && $productCost !== null && $productCostReal) {
                 $unitCost = $productCost;
                 $costSource = (string) ($product['cost_source'] ?: 'product');
             }
             if ($unitCost === null && isset($lastPurchaseCost[$productId])) {
                 $unitCost = $lastPurchaseCost[$productId];
                 $costSource = 'last_purchase';
-            }
-            // Estimated cost (share of the sale price) only when there is no real cost at all (#48).
-            if ($unitCost === null && $productCost !== null) {
-                $unitCost = $productCost;
-                $costSource = (string) ($product['cost_source'] ?: 'estimated');
             }
             $leadTime = $supplier && (int) $supplier['lead_time_days'] > 0 ? (int) $supplier['lead_time_days'] : (int) $settings->get('defaultLeadTimeDays');
 
@@ -739,12 +778,15 @@ class ProductAutoManageService
             $mlFixedFee = 0.0;
             $mlEffectivePct = null;
             $mlExtraTaxPct = 0.0;
+            // Commission share of the observed fees: the configured ML commission; not configured = the whole observed
+            // fee is a share of the price (observed rate, no percentage invented, #26).
+            $commissionPct = $settings->configuredPct('mercadoLivreFeePct') ?? 100.0;
             $listing = Calc::listingFees($listingFees['items'][$productId] ?? null, $listingFees['flex_per_delivery']);
             // The fees paid in the imported sales win when they are higher than the listing fees at the current price
             // (e.g. fixed fee or shipping missing in the downloaded data): the price never undercharges.
             if ($listing !== null && isset($marketplaceFees['products'][$productId])) {
                 $history = $marketplaceFees['products'][$productId];
-                $historySplit = Calc::splitFees($history['fees_per_unit'], $history['average_price'], (float) $settings->get('mercadoLivreFeePct'));
+                $historySplit = Calc::splitFees($history['fees_per_unit'], $history['average_price'], $commissionPct);
                 if ($price * $historySplit['pct'] / 100 + $historySplit['fixed'] > $price * $listing['pct'] / 100 + $listing['fixed'] + 0.005) {
                     $listing = null;
                 }
@@ -757,33 +799,42 @@ class ProductAutoManageService
                 $mlEffectivePct = $price > 0 ? round($mlFeePct + $mlExtraTaxPct + $mlFixedFee / $price * 100, 2) : null;
             } elseif (isset($marketplaceFees['products'][$productId])) {
                 $history = $marketplaceFees['products'][$productId];
-                $split = Calc::splitFees($history['fees_per_unit'], $history['average_price'], (float) $settings->get('mercadoLivreFeePct'));
+                $split = Calc::splitFees($history['fees_per_unit'], $history['average_price'], $commissionPct);
                 [$mlFeePct, $mlFixedFee, $mlFeeSource, $mlEffectivePct] = [$split['pct'], $split['fixed'], 'finance_product', $history['effective_pct']];
             } elseif ($marketplaceFees['company'] !== null) {
                 [$mlFeePct, $mlFeeSource, $mlEffectivePct] = [$marketplaceFees['company'], 'finance_company', $marketplaceFees['company']];
             } else {
-                [$mlFeePct, $mlFeeSource] = [(float) $settings->get('mercadoLivreFeePct'), 'config'];
+                // Last resort: the configured ML fee; not configured = missing (no fee invented, #26).
+                [$mlFeePct, $mlFeeSource] = [$settings->configuredPct('mercadoLivreFeePct'), 'config'];
             }
             // Packaging per unit (product override, else the company default) is part of the unit cost of the price.
             $packaging = $listingFees['packaging_overrides'][$productId] ?? $listingFees['packaging_default'];
-            $priceCost = $unitCost !== null ? $unitCost + $packaging : null;
-            // Price floor (#48): only while there is no real cost (estimated or unknown cost).
             $floor = $product['price_floor'] !== null && (float) $product['price_floor'] > 0 ? (float) $product['price_floor'] : null;
-            $floorActive = $settings->priceFloorEnabled() && $floor !== null && ($costSource === null || str_starts_with($costSource, 'estimated'));
 
             $priceRows = [];
             foreach ($rows as $row) {
                 // Mercado Livre fee for stocks that sell there: linked to an ML showcase, or a marketplace (Full) warehouse.
                 $isMarketplace = (int) $row['ml_channel'] > 0 || $row['is_fulfillment'];
-                $feePct = $isMarketplace ? $mlFeePct : (float) $settings->get('feePct');
+                $feePct = $isMarketplace ? $mlFeePct : $settings->configuredPct('feePct');
                 $row['fee_pct'] = $feePct;
                 $row['fee_source'] = $isMarketplace ? $mlFeeSource : 'config';
                 $row['fixed_fee'] = $isMarketplace ? $mlFixedFee : 0.0;
-                $rowTaxPct = (float) $settings->get('taxPct') + ($isMarketplace ? $mlExtraTaxPct : 0.0);
-                $range = Calc::priceRange($priceCost, (float) $settings->get('minMarkupPct'), (float) $settings->get('targetMarkupPct'), $feePct, $rowTaxPct, (float) $sold['max_price'], $price, $row['fixed_fee']);
-                $row['price_range_calculated'] = $range;
-                $row['price_range'] = $floorActive ? Calc::applyPriceFloor($range, $floor) : $range;
-                $row['price_floor_active'] = $floorActive;
+                $floorInfo = self::priceFloorFor($settings, $isMarketplace, [
+                    'cost' => $unitCost,
+                    'cost_source' => $costSource,
+                    'packaging' => $packaging,
+                    'fixed_fee' => $row['fixed_fee'],
+                    'fee_pct' => $feePct,
+                    'fee_source' => $row['fee_source'],
+                    'extra_tax_pct' => $isMarketplace ? $mlExtraTaxPct : 0.0,
+                    'highest_sold_price' => (float) $sold['max_price'],
+                    'current_price' => $price,
+                ]);
+                $row['price_range'] = ['minimum' => $floorInfo['minimum'], 'maximum' => $floorInfo['maximum']];
+                $row['price_range_calculated'] = $row['price_range'];
+                $row['pricing_status'] = $floorInfo['status'];
+                $row['missing_config'] = $floorInfo['missing_config'];
+                $row['price_components'] = $floorInfo['components'];
                 if ($row['is_fulfillment']) {
                     // Minimum/maximum of the Full over the sales shipped from this Full warehouse (#84).
                     $full = FullRange::fullRange(
@@ -801,6 +852,12 @@ class ProductAutoManageService
                 $priceRows[] = $row;
             }
 
+            // Range of a new own stock row (created by recalculate): own channel, same packaging as the other stocks.
+            $ownFloor = self::priceFloorFor($settings, false, [
+                'cost' => $unitCost, 'cost_source' => $costSource, 'packaging' => $packaging, 'fixed_fee' => 0.0,
+                'fee_pct' => $settings->configuredPct('feePct'), 'fee_source' => 'config',
+                'highest_sold_price' => (float) $sold['max_price'], 'current_price' => $price,
+            ]);
             $period = $periodSales[$productId] ?? ['qty' => 0.0, 'revenue' => 0.0, 'max_price' => 0.0];
             $result[] = [
                 'product_id' => $productId,
@@ -814,7 +871,10 @@ class ProductAutoManageService
                 'own_row' => $ownRow,
                 'own_inventory_id' => $ownRow !== null ? (int) $ownRow['inventory_id'] : $targetInventoryId,
                 'target_inventory_id' => $targetInventoryId,
-                'own_price_range' => Calc::priceRange($unitCost, (float) $settings->get('minMarkupPct'), (float) $settings->get('targetMarkupPct'), (float) $settings->get('feePct'), (float) $settings->get('taxPct'), (float) $sold['max_price'], $price),
+                'own_price_range' => ['minimum' => $ownFloor['minimum'], 'maximum' => $ownFloor['maximum']],
+                'own_pricing_status' => $ownFloor['status'],
+                'own_missing_config' => $ownFloor['missing_config'],
+                'own_price_components' => $ownFloor['components'],
                 'own_stock' => round($ownStock, 3),
                 'position' => round($position, 3),
                 'own_minimum' => $ownMinimum,
@@ -829,9 +889,7 @@ class ProductAutoManageService
                 'lead_time_days' => $leadTime,
                 'unit_cost' => $unitCost,
                 'cost_source' => $costSource,
-                'cost_estimated' => $costSource !== null && str_starts_with($costSource, 'estimated'),
                 'price_floor' => $floor,
-                'price_floor_active' => $floorActive,
                 'ml_fee_pct' => $mlFeePct,
                 'ml_fee_source' => $mlFeeSource,
                 'ml_fixed_fee' => $mlFixedFee,
@@ -847,6 +905,32 @@ class ProductAutoManageService
         }
 
         return $result;
+    }
+
+    /**
+     * Price floor of one stock from the audited components (#26): the percentages come only from the configuration
+     * (company config rows); a missing one is reported with its config key, never replaced by a default.
+     *
+     * @param array<string, mixed> $input cost, cost_source, packaging, fixed_fee, fee_pct, fee_source, extra_tax_pct, highest_sold_price, current_price
+     * @return array{status: string, minimum: ?float, maximum: ?float, missing_config: list<string>, components: array<string, mixed>}
+     */
+    private static function priceFloorFor(AutoManageSettings $settings, bool $isMarketplace, array $input): array
+    {
+        $missing = [];
+        if ($input['fee_pct'] === null) {
+            $missing[] = AutoManageSettings::KEYS[$isMarketplace ? 'mercadoLivreFeePct' : 'feePct'];
+        }
+        foreach (['taxPct', 'minMarkupPct'] as $name) {
+            if (!$settings->isConfigured($name)) {
+                $missing[] = AutoManageSettings::KEYS[$name];
+            }
+        }
+
+        return PriceFloorComponents::resolve($input + [
+            'tax_pct' => $settings->configuredPct('taxPct'),
+            'min_margin_pct' => $settings->configuredPct('minMarkupPct'),
+            'target_margin_pct' => $settings->configuredPct('targetMarkupPct'),
+        ], $missing);
     }
 
     /**
@@ -978,19 +1062,16 @@ class ProductAutoManageService
     }
 
     /**
-     * Price preview of every product (read only, #48): current price, fees, cost, margin at the current price,
-     * calculated and floored range of the marketplace stock. $assumeFloor: simulate the floor even if the company
-     * has not turned it on yet (with the stored price_floor, else the current price as the floor).
+     * Price preview of every product (read only, #26): current price, fees, real cost, margin at the current price and
+     * the floor range of the marketplace stock with its components, status (ok | needs_real_cost | missing_config)
+     * and the config keys still missing. $productIds: only these products.
      */
-    public function pricePreview(People $company, bool $assumeFloor = false): array
+    public function pricePreview(People $company, ?array $productIds = null): array
     {
         $settings = $this->getSettings($company);
-        if ($assumeFloor && !$settings->priceFloorEnabled()) {
-            $settings = new AutoManageSettings(array_merge($settings->toArray(), ['priceFloorEnabled' => 1]));
-        }
-        $taxPct = (float) $settings->get('taxPct');
+        $taxPct = $settings->configuredPct('taxPct');
         $items = [];
-        foreach ($this->analyze($company, $settings, null, null) as $product) {
+        foreach ($this->analyze($company, $settings, null, null, $productIds) as $product) {
             $row = null;
             foreach ($product['rows'] as $candidate) {
                 if ((int) $candidate['ml_channel'] > 0 || $candidate['is_fulfillment']) {
@@ -999,18 +1080,13 @@ class ProductAutoManageService
                 }
             }
             $price = $product['price'];
-            $floor = $product['price_floor'] ?? ($assumeFloor ? $price : null);
-            $calculated = $row['price_range_calculated'] ?? null;
-            $range = $calculated;
-            if ($calculated !== null && $floor !== null && ($product['cost_source'] === null || str_starts_with((string) $product['cost_source'], 'estimated')) && $settings->priceFloorEnabled()) {
-                $range = Calc::applyPriceFloor($calculated, $floor);
-            }
+            $range = $row['price_range'] ?? null;
             $items[] = [
                 'product_id' => $product['product_id'],
                 'sku' => $product['sku'],
                 'product' => $product['product_name'],
                 'price' => $price,
-                'price_floor' => $floor,
+                'price_floor' => $product['price_floor'],
                 'fee_pct' => $product['ml_fee_pct'],
                 'fixed_fee' => $product['ml_fixed_fee'],
                 'packaging_cost' => $product['packaging_cost'],
@@ -1021,10 +1097,15 @@ class ProductAutoManageService
                 'tax_pct' => $taxPct,
                 'unit_cost' => $product['unit_cost'],
                 'cost_source' => $product['cost_source'],
-                'net_margin_pct_at_price' => Calc::netMarginPct($price, $product['unit_cost'] !== null ? $product['unit_cost'] + $product['packaging_cost'] : null, (float) $product['ml_fee_pct'], $taxPct + $product['ml_extra_tax_pct'], (float) $product['ml_fixed_fee']),
-                'calculated_minimum' => $calculated['minimum'] ?? null,
+                'net_margin_pct_at_price' => $product['ml_fee_pct'] !== null && $taxPct !== null
+                    ? Calc::netMarginPct($price, $product['unit_cost'] !== null ? $product['unit_cost'] + $product['packaging_cost'] : null, (float) $product['ml_fee_pct'], $taxPct + $product['ml_extra_tax_pct'], (float) $product['ml_fixed_fee'])
+                    : null,
+                'calculated_minimum' => $range['minimum'] ?? null,
                 'minimum' => $range['minimum'] ?? null,
                 'maximum' => $range['maximum'] ?? null,
+                'pricing_status' => $row['pricing_status'] ?? null,
+                'missing_config' => $row['missing_config'] ?? [],
+                'price_components' => $row['price_components'] ?? null,
                 'marketplace_stock' => $row !== null,
                 'auto_manage_price' => $row !== null && (int) $row['auto_manage_price'] === 1,
             ];
