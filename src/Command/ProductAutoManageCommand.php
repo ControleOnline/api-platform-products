@@ -90,16 +90,14 @@ class ProductAutoManageCommand extends DefaultCommand
                     'items' => count($group['rows']),
                     'units' => array_sum(array_column($group['rows'], 'needed')),
                     'value' => round(array_sum(array_map(static fn(array $r): float => (float) ($r['unit_cost'] ?? 0) * (float) $r['needed'], $group['rows'])), 2),
-                    'estimated_items' => count(array_filter($group['rows'], static fn(array $r): bool => (bool) $r['cost_estimated'])),
                     'without_cost' => count(array_filter($group['rows'], static fn(array $r): bool => $r['unit_cost'] === null)),
                     'total_profit' => $group['total_profit'],
                     'rows' => array_map(static fn(array $r): string => sprintf(
-                        '%s | %s | qtd %s | custo %s%s | lucro %s | vendidos %s',
+                        '%s | %s | qtd %s | custo %s | lucro %s | vendidos %s',
                         $r['product_id'],
                         $r['sku'],
                         $r['needed'],
                         $r['unit_cost'] === null ? '-' : number_format((float) $r['unit_cost'], 2, ',', ''),
-                        $r['cost_estimated'] ? ' (est.)' : '',
                         number_format((float) ($r['total_profit'] ?? 0), 2, ',', ''),
                         $r['sold_quantity']
                     ), $group['rows']),

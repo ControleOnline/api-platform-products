@@ -16,8 +16,8 @@ namespace ControleOnline\Service\AutoManage;
  * Purchase need, (s,S) policy:
  *   position = available + transit − reserved + max(purchases counter, open purchase orders)
  *   if position − full commitment < minimum → buy (maximum + full commitment − position), else 0
- * Price, per stock/channel (fees and taxes are a share of the sale price):
- *   minimum price  = cost × (1 + min markup) / (1 − fee − tax)
+ * Price, per stock/channel (fees and taxes are a share of the sale price; real cost only, see PriceFloorComponents):
+ *   minimum price  = (cost × (1 + min markup) + fixed fees) / (1 − fee − tax)
  *   maximum price  = max(cost × (1 + target markup) / (1 − fee − tax), highest unit price sold, current price)
  */
 final class AutoManageCalculator
@@ -93,23 +93,6 @@ final class AutoManageCalculator
         $maximum = max($maximum, round($highestSoldPrice, 2), round($currentPrice, 2), $minimum);
 
         return ['minimum' => $minimum, 'maximum' => $maximum];
-    }
-
-    /**
-     * Price floor (#48): while the cost is only an estimate, the minimum never goes below the price of the floor
-     * snapshot (the price of the day the automation was turned on); the maximum stays >= the minimum.
-     *
-     * @param array{minimum: ?float, maximum: ?float} $range
-     * @return array{minimum: ?float, maximum: ?float}
-     */
-    public static function applyPriceFloor(array $range, ?float $floor): array
-    {
-        if ($floor === null || $floor <= 0 || $range['minimum'] === null) {
-            return $range;
-        }
-        $minimum = max((float) $range['minimum'], round($floor, 2));
-
-        return ['minimum' => $minimum, 'maximum' => max((float) ($range['maximum'] ?? 0), $minimum)];
     }
 
     /**
