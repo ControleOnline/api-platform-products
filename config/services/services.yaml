@@ -46,6 +46,12 @@ services:
             - { name: doctrine.event_listener, event: onFlush }
             - { name: doctrine.event_listener, event: postFlush }
 
+    # Price floor (#26): confirmed NF-e item / changed cost -> recalculate only that product; price config -> company
+    ControleOnline\Listener\ProductPriceFloorTriggerListener:
+        tags:
+            - { name: doctrine.event_listener, event: onFlush }
+            - { name: doctrine.event_listener, event: postFlush }
+
     ControleOnline\Metadata\ProductCatalogResourceMetadataFactory:
         decorates: 'api_platform.metadata.resource.metadata_collection_factory'
         arguments:

@@ -95,7 +95,6 @@ final class FullSuggestionPlanner
                     'missing' => max(0, $commitment - $toSend),
                     'auto_manage_stock' => (int) ($row['auto_manage_stock'] ?? 1) === 1,
                     'unit_cost' => $product['unit_cost'],
-                    'cost_estimated' => $product['cost_estimated'],
                 ];
             }
         }
